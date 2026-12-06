@@ -566,6 +566,19 @@ void testHelpers()
                && near(harmonyGridStepSeconds(HarmonyGridDivision::Bar, 120.0), 2.0)
                && near(harmonyGridStepSeconds(HarmonyGridDivision::Second, 120.0), 1.0),
            "grid steps follow SnapUtils");
+    // Snap off quantizes to 1/16 even when the snap setting still remembers Bar / Second.
+    struct Snap {
+        enum class Mode { Off, Beat, Bar, Second };
+        bool enabled = false;
+        Mode mode = Mode::Off;
+        bool isActive() const noexcept { return enabled && mode != Mode::Off; }
+    };
+    expect(harmonyGridDivisionForSnap(Snap{false, Snap::Mode::Bar}) == HarmonyGridDivision::Sixteenth
+               && harmonyGridDivisionForSnap(Snap{false, Snap::Mode::Second}) == HarmonyGridDivision::Sixteenth
+               && harmonyGridDivisionForSnap(Snap{true, Snap::Mode::Beat}) == HarmonyGridDivision::Sixteenth
+               && harmonyGridDivisionForSnap(Snap{true, Snap::Mode::Bar}) == HarmonyGridDivision::Bar
+               && harmonyGridDivisionForSnap(Snap{true, Snap::Mode::Second}) == HarmonyGridDivision::Second,
+           "quantize division: 1/16 when snap is off, the snap mode when it is on");
     expect(std::string(harmonyCommandStatusName(HarmonyCommandStatus::NoReference)) == "noReference",
            "status names");
 }
