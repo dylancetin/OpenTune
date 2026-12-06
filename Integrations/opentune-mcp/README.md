@@ -106,6 +106,23 @@ API handles、cursor、revision 和绝对秒数原样传递。`ContentSec`、`Ti
 
 提交时将 `dryRun` 改为 `false`。`REVISION_CONFLICT` 后重新读取状态并决定修改内容。工程重开后使用新 handles；应用重启后重新发现 instanceId。
 
+跨轨原子修改多个内容（一个撤销条目），工具 `content_edit_notes_multi`：
+
+```json
+{
+  "instanceId": "<instance>",
+  "edits": [
+    { "contentId": "<lead>", "expectedRevision": "<revision>",
+      "ops": [{ "op": "shiftCents", "select": { "all": true }, "deltaCents": -100 }] },
+    { "contentId": "<harmony>", "expectedRevision": "<revision>",
+      "ops": [{ "op": "shiftCents", "select": { "indices": [1, 2] }, "deltaCents": 300 }] }
+  ],
+  "dryRun": true
+}
+```
+
+每个 edit 与 `content_edit_notes` 的参数相同（没有 `dryRun`）。任一内容的修订号冲突时什么都不提交；两条轨共享的内容只有一个 contentId，只写一次。
+
 导出，工具 `export_start`：
 
 ```json

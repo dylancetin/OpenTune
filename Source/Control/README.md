@@ -73,7 +73,7 @@
 | 编排 `arrangement.edit` / `arrangement.copy` | `performPlacementSplit/Merge/Delete/Move/Copy/Edit`：数据修改、dirty、条目入栈、结构通知一次完成 | `Ops/ArrangementOps.cpp` |
 | 选择 `ui.setSelection` | `ArrangementViewComponent::commitSinglePlacementSelection()`，与一次点击走同一条路径 | `Ops/SelectionOps.cpp` |
 | 工程 `project.*` | `ProjectSession`（原子写、打开结果、当前工程）与 `AppPreferences::clearRecentProjects()` | `Ops/ProjectOps.cpp` |
-| 内容与时格 `content.*` | `ProcessorContentCommands`（`ContentEditCommands` 的产品实现）与产品的时格/分析服务 | `Ops/ContentEditOps`、`Ops/ContentTuneOps`、`Ops/TimingOps` |
+| 内容与时格 `content.*` | `ProcessorContentCommands`（`ContentEditCommands` 的产品实现）与产品的时格/分析服务；多内容原子提交 `commitMultiContentUndoable()`（`content.editNotesMulti`，一个撤销条目） | `Ops/ContentEditOps`、`Ops/ContentTuneOps`、`Ops/TimingOps` |
 | 偏好、设备、走带、轨道 | 产品偏好、音频设备与走带/轨道命令 | `Ops/PrefsOps`、`Ops/AudioDeviceOps`、`Ops/TransportOps`、`Ops/TrackOps` |
 | 窗口与引导层 `ui.getState` / `ui.dismiss` / `ui.setWorkspace`、`app.quit` | 产品的模态窗口、引导覆盖层、视图按钮与窗口关闭按钮 | `Ops/UiOps`、`Ops/WorkspaceOps`、`Ops/AppQuitOps` |
 | 导出 `export.start` | 产品的导出 worker 与文件落盘 | `Ops/ExportOps`（作业适配） |
@@ -114,7 +114,8 @@
   `app.getLog`。
 - 作业：`job.get`、`job.cancel`。
 - 写入：`import.start`、`export.start`、`project.save`、`project.saveAs`、`project.saveCopy`、`project.open`、
-  `project.clearRecent`、`content.setKey`、`content.autoTune`、`content.editNotes`、`content.setPitchShift`、
+  `project.clearRecent`、`content.setKey`、`content.autoTune`、`content.editNotes`、`content.editNotesMulti`、
+  `content.setPitchShift`、
   `content.shiftTiming`、`content.editTimeGrid`、`edit.undo`、`edit.redo`、`transport.control`、
   `transport.setTempo`、`transport.setLoop`、`arrangement.edit`、`arrangement.copy`、`track.set`、`track.add`、
   `track.duplicate`、`track.delete`、`prefs.set`、`audio.set`、`ui.dismiss`、`ui.setSelection`、
