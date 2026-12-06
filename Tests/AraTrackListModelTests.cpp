@@ -34,6 +34,7 @@ struct FakePlacement
     int colour{0};
     Role role{Role::Active};
     std::string trackKey;
+    bool sameTrackInactive{false};
     bool isValid() const noexcept { return contentKey.isValid() && projection.isValid(); }
 };
 
@@ -173,10 +174,14 @@ void testCaptureSegmentRoles()
               && capture[2].role == Role::Editable,
           "only the playhead-chosen segment is Active; others get the inactive (non-Active) role");
     check(capture[0].trackKey.empty() && capture[2].trackKey.empty(), "capture segments keep an empty track key");
+    check(capture[0].sameTrackInactive && !capture[1].sameTrackInactive && capture[2].sameTrackInactive,
+          "inactive segments are marked same-track inactive (never cross-editable)");
 
     assignCaptureSegmentRoles(capture, key(100));
     check(capture[0].role == Role::Active && capture[1].role == Role::Editable,
           "roles follow the active segment");
+    check(!capture[0].sameTrackInactive && capture[1].sameTrackInactive,
+          "the same-track inactive mark follows the active segment");
 
     assignCaptureSegmentRoles(capture, ContentKey{});
     check(capture[0].role == Role::Editable && capture[1].role == Role::Editable
