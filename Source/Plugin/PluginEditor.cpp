@@ -1374,8 +1374,9 @@ void OpenTuneAudioProcessorEditor::restorePersistedAraPins(const std::vector<Ara
 {
     const auto stored = processorRef_.getEditorViewState();
     if (stored != lastSyncedEditorViewState_) {
-        // 宿主恢复了（另一份）处理器状态：重新解析。
+        // 编辑器打开时，或宿主恢复了（另一份）处理器状态：以它为准重新解析。
         lastSyncedEditorViewState_ = stored;
+        trackPins_.clear();
         pendingPersistedPins_ = AraTrackListModel::decodePersistedPins(
             std::string(static_cast<const char*>(stored.getData()), stored.getSize()));
         persistedPinsPending_ = true;
@@ -2609,49 +2610,66 @@ OpenTuneAudioProcessorEditor::syncContentProjectionToPianoRoll()
 void OpenTuneAudioProcessorEditor::referencePlacementActivationRequested(const ContentKey& contentKey,
                                                                         const juce::String& trackKey)
 {
+    if (!contentKey.isValid())
+        return;
+    // 原地激活（与 standalone 相同）：镜头保持在用户点击时的位置。激活改变呈现 identity，
+    // syncContentProjectionToPianoRoll 会恢复该 placement 记住的镜头或 fitToScreen（捕获模式
+    // 还会请求初始 F0 定位）；时间轴是宿主播放时间，切换前后坐标一致，直接恢复点击时的视口。
+    const auto viewport = pianoRoll_.viewportState();
+    const auto keepCameraInPlace = [&] {
+        pianoRoll_.cancelPendingInitialF0View();
+        pianoRoll_.restoreViewportState(viewport);
+    };
+
 #if JucePlugin_Enable_ARA
     // 单击 ghost 音符：激活该轨道上承载此内容的 region（多个时取离播放头最近者）。
     // 同轨的非活动 region 也走这里（原地激活）。之前的活动轨道不自动钉选（与 PitchNet 相同）。
-    auto* dc = processorRef_.getDocumentController();
-    if (dc == nullptr || !contentKey.isValid())
-        return;
-    const auto tracks = collectAraTracks();
-    const auto pickFrom = [&](const AraTrackInfo& track) -> juce::ARAPlaybackRegion* {
-        std::vector<juce::ARAPlaybackRegion*> candidates;
-        std::vector<AraTrackListModel::RegionSpan> spans;
-        for (const auto& region : dc->getPlaybackRegionProjectionsFor(
-                 track.sequence->getPlaybackRegions<juce::ARAPlaybackRegion>())) {
-            if (region.playbackRegion == nullptr || region.contentKey != contentKey)
-                continue;
-            candidates.push_back(region.playbackRegion);
-            spans.push_back({ region.startInPlaybackTime, region.endInPlaybackTime });
-        }
-        const int index = AraTrackListModel::chooseRegionNearestPlayhead(spans, processorRef_.getPosition());
-        return index >= 0 ? candidates[static_cast<size_t>(index)] : nullptr;
-    };
+    if (auto* dc = processorRef_.getDocumentController()) {
+        const auto tracks = collectAraTracks();
+        const auto pickFrom = [&](const AraTrackInfo& track) -> juce::ARAPlaybackRegion* {
+            std::vector<juce::ARAPlaybackRegion*> candidates;
+            std::vector<AraTrackListModel::RegionSpan> spans;
+            for (const auto& region : dc->getPlaybackRegionProjectionsFor(
+                     track.sequence->getPlaybackRegions<juce::ARAPlaybackRegion>())) {
+                if (region.playbackRegion == nullptr || region.contentKey != contentKey)
+                    continue;
+                candidates.push_back(region.playbackRegion);
+                spans.push_back({ region.startInPlaybackTime, region.endInPlaybackTime });
+            }
+            const int index = AraTrackListModel::chooseRegionNearestPlayhead(spans, processorRef_.getPosition());
+            return index >= 0 ? candidates[static_cast<size_t>(index)] : nullptr;
+        };
 
-    juce::ARAPlaybackRegion* target = nullptr;
-    for (const auto& track : tracks)
-        if (track.key == trackKey && (target = pickFrom(track)) != nullptr)
-            break;
-    // trackKey 未知或已失效：在所有轨道中找承载该内容的 region。
-    if (target == nullptr)
+        juce::ARAPlaybackRegion* target = nullptr;
         for (const auto& track : tracks)
-            if ((target = pickFrom(track)) != nullptr)
+            if (track.key == trackKey && (target = pickFrom(track)) != nullptr)
                 break;
-    if (target == nullptr)
-        return;
+        // trackKey 未知或已失效：在所有轨道中找承载该内容的 region。
+        if (target == nullptr)
+            for (const auto& track : tracks)
+                if ((target = pickFrom(track)) != nullptr)
+                    break;
+        if (target == nullptr)
+            return;
 
-    // 原地激活（与 standalone 相同）：镜头保持在用户点击时的位置。激活改变呈现 identity，
-    // syncContentProjectionToPianoRoll 会恢复该 placement 记住的镜头或 fitToScreen；
-    // 时间轴是宿主播放时间，切换前后坐标一致，直接恢复点击时的视口即可。
-    const auto viewport = pianoRoll_.viewportState();
-    activateAraRegion(target);
-    pianoRoll_.cancelPendingInitialF0View();
-    pianoRoll_.restoreViewportState(viewport);
-#else
-    juce::ignoreUnused(contentKey, trackKey);
+        activateAraRegion(target);
+        keepCameraInPlace();
+        return;
+    }
 #endif
+
+    // 捕获模式（非 ARA）：单击非活动片段的音符即原地激活该片段；播放头移动后恢复按播放头选择。
+    juce::ignoreUnused(trackKey);
+    if (!hasCaptureSession_
+        || std::none_of(capturePlacements_.begin(), capturePlacements_.end(),
+                        [&](const TimelineContentPlacement& p) { return p.contentKey == contentKey; }))
+        return;
+    captureActivation_.activate(contentKey, processorRef_.getPosition());
+    const auto sync = syncContentProjectionToPianoRoll();
+    // 与 ARA 事件路径相同：活动内容切换由下一次心跳消费（修订、徽标）。
+    if (sync.presentedIdentityChanged)
+        markEditorLocalDiscreteDirty(OpenTuneAudioProcessor::EditorDiscrete::ActiveContent);
+    keepCameraInPlace();
 }
 
 } // namespace OpenTune::PluginUI

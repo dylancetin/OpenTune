@@ -1069,6 +1069,8 @@ inline juce::String get(Language lang, const char* key)
         { "Show as reference", "Show as reference", "显示为参考", "参照として表示", "Показывать как опорную", "Mostrar como referencia" },
         { "Show as editable (preview, read-only for now)", "Show as editable (preview, read-only for now)", "显示为可编辑（预览，目前只读）", "編集可能として表示（プレビュー、現在は読み取り専用）", "Показывать как редактируемую (предпросмотр, пока только чтение)", "Mostrar como editable (vista previa, por ahora solo lectura)" },
         { "Showing {0} in the editor", "Showing {0} in the editor", "已在编辑器中显示 {0}", "{0} をエディターに表示中", "{0} показана в редакторе", "Mostrando {0} en el editor" },
+        // 共享内容提示（spec §3.2.10）：ghost/可编辑轨道与活动内容共享音频（standalone 轨道卡片、ARA 轨道行）
+        { "Shares audio with the active track - edits apply to both", "Shares audio with the active track - edits apply to both", "与活动轨道共享音频——编辑会同时作用于两者", "アクティブなトラックとオーディオを共有しています。編集は両方に適用されます", "Использует тот же звук, что и активная дорожка: правки применяются к обеим", "Comparte audio con la pista activa: las ediciones se aplican a ambas" },
 
         { "Split note", "Split note", "音符分割", "ノートを分割", "Разделить ноту", "Dividir nota" },
         { "Merge notes", "Merge notes", "音符合并", "ノートを結合", "Объединить ноты", "Unir notas" },
