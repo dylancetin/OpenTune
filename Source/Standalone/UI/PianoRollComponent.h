@@ -164,6 +164,8 @@ public:
     void requestInitialF0View(ContentKey contentKey);
     /** 是否存在由当前内容或投影变化建立、尚未消费的 F0 初始视图定位请求。 */
     bool hasPendingInitialF0View() const noexcept { return pendingInitialF0ViewContentKey_.isValid(); }
+    /** 取消尚未消费的 F0 初始定位（例如 ghost 激活切换编辑目标时保持当前镜头）。 */
+    void cancelPendingInitialF0View() noexcept { pendingInitialF0ViewContentKey_ = ContentKey{}; }
 
     /**
      * 双击片段进入钢琴卷帘之前调用。该片段有可定位音符时取消尚未消费的 F0

@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 #include <mutex>
 #include <atomic>
@@ -149,6 +150,7 @@ public:
     void trackDuplicateRequested(int trackId) override;
     void trackDeleteRequested(int trackId) override;
     void trackColorRandomizeRequested(int trackId) override;
+    void trackNoteEditorDisplayChangeRequested(int trackId, bool showInEditor, bool editableInEditor) override;
     void visibleTrackCountChanged(int newCount) override;
     bool pointerShortcutBindingRequested(const KeyShortcutConfig::KeyBinding& binding) override;
 
@@ -175,6 +177,7 @@ public:
     void currentToolChanged(ToolId tool) override;
     void parameterTargetWillChange(PianoRollComponent::Listener::ParameterTargetChangePolicy policy) override;
     void parameterTargetDidChange() override;
+    void referencePlacementActivationRequested(const ContentKey& contentKey, const juce::String& trackKey) override;
 
     // Keyboard handling
     bool keyPressed(const juce::KeyPress& key) override;
@@ -214,6 +217,13 @@ private:
     bool setTrackMix(int trackId, std::optional<bool> muted, std::optional<bool> solo,
                      std::optional<double> volumeLinear, std::optional<std::uint32_t> colourRgb);
     void syncTrackMixToPanel();
+    /** 音符编辑器多轨显示标志的唯一写入口（轨道面板与 Control API 共用）：写编曲模型、
+     *  置 dirty、回写面板并刷新卷帘 ghost。editable 隐含 visible。返回 false = 轨道无效。 */
+    bool setTrackNoteEditorDisplay(int trackId, std::optional<bool> showInEditor,
+                                   std::optional<bool> editableInEditor);
+    void syncTrackNoteEditorDisplayToPanel();
+    /** 按编曲模型重建卷帘的 ghost placement（活动轨与活动 key 除外，仅可见轨道）。 */
+    void refreshPianoRollReferencePlacements(int activeTrack);
     void applyTransportPlay();
     void applyTransportPause();
     void applyTransportStop();
@@ -361,6 +371,9 @@ private:
     Language appliedLanguage_ = Language::Chinese;
     PitchShiftSettings lastPitchShiftIndicatorSettings_;
     ContentKey pendingContentChangedKey_;
+    // 当前卷帘 ghost 引用的 content；这些 key 的内容变化只需重绘（不切换编辑目标）
+    std::set<ContentKey> pianoRollReferenceKeys_;
+    bool pendingReferenceContentRedraw_ = false;
     TimelineDisplayMode timelineDisplayMode_ = TimelineDisplayMode::Time;
     bool appliedExperimentalFeaturesEnabled_ = false;
     AudioEditingScheme::Scheme appliedAudioEditingScheme_ = AudioEditingScheme::Scheme::CorrectedF0Primary;

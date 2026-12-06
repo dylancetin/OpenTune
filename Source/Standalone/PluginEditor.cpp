@@ -9,6 +9,7 @@
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_gui_extra/juce_gui_extra.h>
+#include <utility>
 
 #include "UI/UIColors.h"
 #include "UI/UiAssets.h"
@@ -753,6 +754,7 @@ OpenTuneAudioProcessorEditor::OpenTuneAudioProcessorEditor(OpenTuneAudioProcesso
         trackPanel_.setTrackSolo(i, getStandaloneTrackSolo(processorRef_, i));
         trackPanel_.setTrackVolume(i, getStandaloneTrackVolume(processorRef_, i));
     }
+    syncTrackNoteEditorDisplayToPanel();
     // Initialize track colors
     syncTrackColorsToPanel();
     trackPanel_.setTrackColorMode(appPreferences_.getTrackColorMode());
@@ -791,6 +793,10 @@ OpenTuneAudioProcessorEditor::OpenTuneAudioProcessorEditor(OpenTuneAudioProcesso
     processorRef_.setContentChangedCallback([this](ContentKey key) {
         if (key == pianoRoll_.editedContentKey()) {
             pendingContentChangedKey_ = key;
+            triggerAsyncUpdate();
+        } else if (pianoRollReferenceKeys_.count(key) != 0) {
+            // ghost 内容变化：只重绘，不覆盖活动 key 的待同步标记
+            pendingReferenceContentRedraw_ = true;
             triggerAsyncUpdate();
         }
     });
@@ -2137,8 +2143,14 @@ void OpenTuneAudioProcessorEditor::handleAsyncUpdate()
 
     const ContentKey changedKey = pendingContentChangedKey_;
     pendingContentChangedKey_ = {};
+    const bool referenceContentChanged = std::exchange(pendingReferenceContentRedraw_, false);
 
     const int activeTrack = getStandaloneActiveTrack(processorRef_);
+    // ghost 跟随编排变化（移动/裁剪/删除 placement）与 ghost 内容发布；无 ghost 时零开销
+    refreshPianoRollReferencePlacements(activeTrack);
+    if (referenceContentChanged)
+        pianoRoll_.requestContentRedraw();
+
     const int placementIndex = getStandaloneSelectedPlacementIndex(processorRef_, activeTrack);
     if (placementIndex < 0)
         return;
@@ -2260,6 +2272,10 @@ void OpenTuneAudioProcessorEditor::syncActiveContentFromProcessor(int trackId,
 
     if (trackId >= 0 && trackId < OpenTuneAudioProcessor::MAX_TRACKS)
         pianoRoll_.setTrackDisplayColour(getStandaloneTrackColour(processorRef_, trackId));
+
+    // 活动 placement 已由派生路径安装；ghost 追加在派生集合里（活动 key 去重），
+    // 无 ghost 时卷帘行为与单轨完全一致。
+    refreshPianoRollReferencePlacements(trackId);
 
     pianoRoll_.onNotesRevisionChanged();
     pianoRoll_.onTimeGridRevisionChanged();
@@ -3541,6 +3557,7 @@ void OpenTuneAudioProcessorEditor::languageChanged(Language newLanguage)
     topBar_.refreshLocalizedText();
     arrangementView_.refreshLocalizedText();
     pianoRoll_.refreshLocalizedText();
+    trackPanel_.refreshLocalizedText();
     if (auto* arrangement = processorRef_.getStandaloneArrangement())
         arrangement->setLanguage(newLanguage);
     
@@ -3916,7 +3933,118 @@ void OpenTuneAudioProcessorEditor::syncTrackMixToPanel()
     const int activeTrack = arrangement->getActiveTrackId();
     if (activeTrack >= 0 && activeTrack < arrangement->getNumTracks())
         pianoRoll_.setTrackDisplayColour(arrangement->getTrackColour(activeTrack));
+    syncTrackNoteEditorDisplayToPanel();
+    refreshPianoRollReferencePlacements(activeTrack);
     arrangementView_.requestContentRedraw();
+}
+
+bool OpenTuneAudioProcessorEditor::setTrackNoteEditorDisplay(int trackId, std::optional<bool> showInEditor,
+                                                             std::optional<bool> editableInEditor)
+{
+    auto* arrangement = processorRef_.getStandaloneArrangement();
+    if (arrangement == nullptr || trackId < 0 || trackId >= arrangement->getNumTracks())
+        return false;
+
+    const bool showBefore = arrangement->isTrackShownInNoteEditor(trackId);
+    const bool editableBefore = arrangement->isTrackEditableInNoteEditor(trackId);
+    // 先 show 后 editable：{show:false} 清 editable；{editable:true} 隐含 show
+    if (showInEditor)
+        arrangement->setTrackShowInNoteEditor(trackId, *showInEditor);
+    if (editableInEditor)
+        arrangement->setTrackEditableInNoteEditor(trackId, *editableInEditor);
+
+    const bool changed = showBefore != arrangement->isTrackShownInNoteEditor(trackId)
+                         || editableBefore != arrangement->isTrackEditableInNoteEditor(trackId);
+    if (changed) {
+        projectSession_.markDirty();
+        syncTrackNoteEditorDisplayToPanel();
+        refreshPianoRollReferencePlacements(getStandaloneActiveTrack(processorRef_));
+    }
+    return true;
+}
+
+void OpenTuneAudioProcessorEditor::syncTrackNoteEditorDisplayToPanel()
+{
+    auto* arrangement = processorRef_.getStandaloneArrangement();
+    if (arrangement == nullptr)
+        return;
+    for (const auto& view : arrangement->getNoteEditorTrackViews())
+        trackPanel_.setTrackNoteEditorDisplay(view.trackId, view.showInNoteEditor, view.editableInNoteEditor);
+}
+
+void OpenTuneAudioProcessorEditor::refreshPianoRollReferencePlacements(int activeTrack)
+{
+    std::vector<PianoRollComponent::TimelineContentPlacement> placements;
+    std::set<ContentKey> referenceKeys;
+    if (auto* arrangement = processorRef_.getStandaloneArrangement()) {
+        const int visibleCount = trackPanel_.getVisibleTrackCount();
+        const ContentKey activeKey = pianoRoll_.editedContentKey();
+        // 一次读锁取全部带标志的轨道
+        for (const auto& view : arrangement->getNoteEditorTrackViews(true)) {
+            // 活动轨永不作为自身 ghost；隐藏的轨道槽位不显示
+            if (view.trackId == activeTrack || view.trackId >= visibleCount || !view.showInNoteEditor)
+                continue;
+            for (const auto& placement : view.placements) {
+                // share 模式复制出的同 key placement：活动内容不再作为 ghost 出现
+                if (!placement.isValid() || (activeKey.isValid() && placement.contentKey == activeKey))
+                    continue;
+                PianoRollComponent::TimelineContentPlacement reference;
+                reference.contentKey = placement.contentKey;
+                reference.projection = makePianoRollProjection(placement, processorRef_);
+                reference.displayColour = view.colour;
+                reference.role = view.editableInNoteEditor ? PlacementRole::Editable : PlacementRole::Reference;
+                reference.trackKey = juce::String(view.trackId);
+                referenceKeys.insert(placement.contentKey);
+                placements.push_back(std::move(reference));
+            }
+        }
+    }
+    pianoRollReferenceKeys_ = std::move(referenceKeys);
+    pianoRoll_.setDerivedReferencePlacements(std::move(placements));
+}
+
+void OpenTuneAudioProcessorEditor::trackNoteEditorDisplayChangeRequested(int trackId, bool showInEditor,
+                                                                         bool editableInEditor)
+{
+    setTrackNoteEditorDisplay(trackId, showInEditor, editableInEditor);
+}
+
+void OpenTuneAudioProcessorEditor::referencePlacementActivationRequested(const ContentKey& contentKey,
+                                                                         const juce::String& trackKey)
+{
+    auto* arrangement = processorRef_.getStandaloneArrangement();
+    if (arrangement == nullptr || !contentKey.isValid() || trackKey.isEmpty()
+        || !trackKey.containsOnly("0123456789"))
+        return;
+    const int trackId = trackKey.getIntValue();
+    if (trackId < 0 || trackId >= arrangement->getNumTracks())
+        return;
+
+    // 该轨上引用此 content 的 placement：优先该轨当前选中的，否则第一个
+    const uint64_t selectedId = arrangement->getSelectedPlacementId(trackId);
+    uint64_t placementId = 0;
+    for (int index = 0; index < arrangement->getNumPlacements(trackId); ++index) {
+        StandaloneArrangement::Placement placement;
+        if (!arrangement->getPlacementByIndex(trackId, index, placement) || placement.contentKey != contentKey)
+            continue;
+        if (placement.placementId == selectedId) {
+            placementId = selectedId;
+            break;
+        }
+        if (placementId == 0)
+            placementId = placement.placementId;
+    }
+    if (placementId == 0)
+        return;
+
+    // 复用编曲视图单击选择路径；镜头保持在用户点击时的位置（不做初始 F0 定位）。
+    const auto viewport = pianoRoll_.viewportState();
+    if (auto plan = planPlacementSelectionContext(trackId, placementId, false))
+        applyPlacementSelectionPlan(std::move(*plan), true, false);
+    else
+        applyPlacementSelectionContext(trackId, placementId);
+    pianoRoll_.cancelPendingInitialF0View();
+    pianoRoll_.restoreViewportState(viewport);
 }
 
 // Y-axis zoom sync: when TrackPanel or ArrangementView zooms via Ctrl+scrollwheel, sync the other component
@@ -4151,6 +4279,9 @@ ControlTrackCommandResult OpenTuneAudioProcessorEditor::duplicateTrack(int track
     arrangement->setTrackSolo(targetSlot, arrangement->isTrackSolo(trackId));
     arrangement->setTrackVolume(targetSlot, arrangement->getTrackVolume(trackId));
     arrangement->setTrackColour(targetSlot, arrangement->getTrackColour(trackId));
+    // 音符编辑器显示标志随轨道一起复制（与 mute/solo/颜色一致）；先 show 再 editable
+    arrangement->setTrackShowInNoteEditor(targetSlot, arrangement->isTrackShownInNoteEditor(trackId));
+    arrangement->setTrackEditableInNoteEditor(targetSlot, arrangement->isTrackEditableInNoteEditor(trackId));
 
     for (std::size_t index = 0; index < sourcePlacements.size(); ++index) {
         auto placement = sourcePlacements[index];
@@ -4583,6 +4714,7 @@ void OpenTuneAudioProcessorEditor::refreshAllUIFromProject()
 
     cancelPendingUpdate();
     pendingContentChangedKey_ = {};
+    pendingReferenceContentRedraw_ = false;
     pianoRoll_.setEditedContentAndProjection(ContentKey{}, nullptr, nullptr, 0.0, {});
 
     // Sync track panel with restored arrangement
@@ -4592,6 +4724,7 @@ void OpenTuneAudioProcessorEditor::refreshAllUIFromProject()
         trackPanel_.setTrackSolo(i, getStandaloneTrackSolo(processorRef_, i));
         trackPanel_.setTrackVolume(i, getStandaloneTrackVolume(processorRef_, i));
     }
+    syncTrackNoteEditorDisplayToPanel();
 
     // 轨道头数量存在编曲模型里：新工程按保存值恢复，旧工程按占用轨道推断。
     int visibleCount = trackPanel_.getVisibleTrackCount();
