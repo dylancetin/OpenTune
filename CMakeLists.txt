@@ -2699,6 +2699,26 @@ if(OPENTUNE_BUILD_TESTS)
         target_compile_options(OpenTuneWaveformRangePeakTests PRIVATE /utf-8 /EHsc)
     endif()
     add_test(NAME PianoRollZoomRenderTests COMMAND OpenTunePianoRollZoomRenderTests)
+
+    add_executable(OpenTunePianoRollMultiContentTests
+        Tests/PianoRollMultiContentTests.cpp
+        Tests/HeadlessEditorFactory.cpp
+    )
+    target_include_directories(OpenTunePianoRollMultiContentTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source/Standalone
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests
+        ${ONNXRUNTIME_INCLUDE_DIR})
+    target_link_libraries(OpenTunePianoRollMultiContentTests PRIVATE
+        OpenTuneStandalone
+        OpenTuneResources
+        juce::juce_audio_basics
+        juce::juce_gui_basics)
+    target_compile_definitions(OpenTunePianoRollMultiContentTests PRIVATE JucePlugin_Build_Standalone=1)
+    if(MSVC)
+        target_compile_options(OpenTunePianoRollMultiContentTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME PianoRollMultiContentTests COMMAND OpenTunePianoRollMultiContentTests)
     add_test(NAME WaveformRangePeakTests COMMAND OpenTuneWaveformRangePeakTests)
 
     # Render/ARA contract tests use the production objects and their real worker

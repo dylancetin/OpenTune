@@ -1155,7 +1155,7 @@ bool verifyReferencePlacements(const std::shared_ptr<const EditableContentSnapsh
     if (!check(roll.editedContentKey() == activeKey, "a ghost click must not change the edited content"))
         return false;
 
-    // Editable（phase 1）：同样作为激活请求处理，绘制不比 Active 更淡于 Reference
+    // Editable：绘制强于 Reference；单击是跨轨选择（不发激活请求，详见 PianoRollMultiContentTests）
     reference.role = PlacementRole::Editable;
     reference.trackKey = "2";
     roll.setDerivedReferencePlacements({reference});
@@ -1165,8 +1165,10 @@ bool verifyReferencePlacements(const std::shared_ptr<const EditableContentSnapsh
         return false;
     Probe::mouseDown(roll, makeLeftClick(roll, ghostCentre));
     Probe::mouseUp(roll, makeLeftClick(roll, ghostCentre));
-    if (!check(recorder.keys.size() == 2 && recorder.trackKeys.back() == "2",
-               "a click on a non-primary editable note must request activation"))
+    if (!check(recorder.keys.size() == 1 && roll.hasCrossTrackSelection(),
+               "a click on a non-primary editable note selects it instead of requesting activation"))
+        return false;
+    if (!check(roll.editedContentKey() == activeKey, "selecting an editable note must not change the edited content"))
         return false;
 
     // 移除全部 ghost：回到单轨
