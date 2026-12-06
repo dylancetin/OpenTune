@@ -14,6 +14,7 @@
 #include "Content/EditableContentSnapshot.h"
 #include "Content/MultiContentCommit.h"
 #include "Utils/PianoRollEditAction.h"
+#include "Utils/TimeGridEditAction.h"
 #include "Utils/UndoManager.h"
 
 #include <algorithm>
@@ -162,6 +163,49 @@ public:
         auto store = store_;
         return runMultiContentCommit(*this, undoManager_, std::move(entries), description,
                                      [store](ContentKey key) { store->notified.push_back(key); });
+    }
+
+    bool setTimeGrid(ContentKey key, std::shared_ptr<const TimeGridSnapshot> grid) override
+    {
+        const auto snap = store_->get(key);
+        if (snap == nullptr || grid == nullptr)
+            return false;
+        auto next = std::make_shared<EditableContentSnapshot>(*snap);
+        next->timeGrid = std::move(grid);
+        ++next->timeGridRevision;
+        store_->contents[key] = next;
+        return true;
+    }
+
+    // All or nothing, one undo entry of TimeGridEditActions (as the processor's commit).
+    ContentTimeGridMultiCommitResult commitTimeGridEditsUndoable(std::vector<ContentTimeGridEditEntry> entries,
+                                                                 const juce::String& description) override
+    {
+        ContentTimeGridMultiCommitResult result;
+        if (entries.empty())
+            return result;
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            const auto snap = store_->get(entries[i].key);
+            if (snap == nullptr || entries[i].after == nullptr || snap->timeGrid != entries[i].before) {
+                result.status = snap == nullptr || entries[i].after == nullptr
+                    ? ContentTimeGridMultiCommitResult::Status::InvalidRequest
+                    : ContentTimeGridMultiCommitResult::Status::StaleGrid;
+                result.failedIndex = i;
+                return result;
+            }
+        }
+        std::shared_ptr<ContentEditCommands> commands = actionCommands_;
+        if (commands == nullptr)
+            commands = shared_from_this();
+        std::vector<std::unique_ptr<UndoAction>> actions;
+        for (auto& entry : entries) {
+            setTimeGrid(entry.key, entry.after);
+            actions.push_back(
+                std::make_unique<TimeGridEditAction>(commands, entry.key, description, entry.before, entry.after));
+        }
+        result.undoEntryId = undoManager_.addActions(std::move(actions));
+        result.status = ContentTimeGridMultiCommitResult::Status::Committed;
+        return result;
     }
 
     void beginContentEditBatch() override

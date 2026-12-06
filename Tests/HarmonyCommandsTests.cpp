@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Harmony command layer (Utils/HarmonyTools/HarmonyCommands) over a stubbed ContentEditCommands:
 // one undo entry per command, undo restores, dryRun commits nothing, skipped / out-of-scale
-// reporting, ARA contents reject the timing tools, quantize goes through ONE multi-content commit.
+// reporting, ARA contents reject the timing tools, quantize goes through ONE multi-content commit;
+// the cross-track (*AcrossContents) forms commit several contents as ONE undo step.
 
 #include "ContentEditCommandsStub.h"
+#include "InMemoryContentEditCommands.h"
 
 #include "Content/EditableContentSnapshot.h"
 #include "Utils/HarmonyTools/HarmonyCommands.h"
@@ -403,6 +405,152 @@ void testQuantize()
            "Capture allows timing tools");
 }
 
+// ---- Cross-track selections ----------------------------------------------------------------------
+
+/** Notes on a 300-frame curve (hop 10 @ 1 kHz), as the multi-content planner needs a pitch curve. */
+EditableContentSnapshot curveSnapshot(const std::vector<Note>& notes)
+{
+    EditableContentSnapshot snapshot;
+    snapshot.notes = notes;
+    snapshot.notesRevision = 3;
+    snapshot.timeGrid = TimeGridSnapshot::makeIdentity(3.0);
+    snapshot.pitchCurve = std::make_shared<const PitchCurveSnapshot>(
+        std::vector<float>(300, 220.0f), std::vector<float>(300, 1.0f), std::vector<PitchCorrectionSegment>{}, 10,
+        1000.0);
+    return snapshot;
+}
+
+ScaleSnapConfig gMajor()
+{
+    ScaleSnapConfig scale;
+    scale.root = 7;
+    scale.mode = ScaleMode::Major;
+    return scale;
+}
+
+void testPitchAcrossContents()
+{
+    using namespace OpenTune::TestSupport;
+    UndoManager undo;
+    auto store = std::make_shared<InMemoryContentStore>();
+    const auto a = standaloneKey(40);
+    const auto b = standaloneKey(41);
+    const auto lead = standaloneKey(42);
+    store->put(a, curveSnapshot({noteAt(0.2, 0.5, 60), noteAt(0.55, 0.8, 64), noteAt(2.0, 2.3, 67)}));
+    store->put(b, curveSnapshot({noteAt(0.2, 0.5, 66), noteAt(0.55, 0.8, 67), noteAt(2.0, 2.3, 71)}));
+    store->put(lead, curveSnapshot({noteAt(0.2, 0.5, 72), noteAt(2.0, 2.3, 74)}));
+    auto commands = std::make_shared<InMemoryContentEditCommands>(store, undo);
+    const auto originalA = store->get(a);
+    const auto originalB = store->get(b);
+
+    // Each content shifts in its own scale: C major for A, G major for B (F# -> G is one step).
+    std::vector<HarmonyPitchTarget> targets{{{a, originalA, projectionAt(0.0, 3.0)}, {0}, cMajor()},
+                                            {{b, originalB, projectionAt(0.0, 3.0)}, {0}, gMajor()}};
+    HarmonyPitchCommandOptions options;
+    options.description = "Shift by scale degree";
+
+    options.dryRun = true;
+    auto dry = shiftNotesByScaleStepsAcrossContents(*commands, targets, ScaleStepShift{1, 0}, options);
+    expect(dry.committed() && dry.changedNoteCount == 2 && dry.changedContentCount == 2 && !undo.canUndo()
+               && store->get(a) == originalA,
+           "cross-track dryRun plans both contents and commits nothing");
+    options.dryRun = false;
+
+    auto result = shiftNotesByScaleStepsAcrossContents(*commands, targets, ScaleStepShift{1, 0}, options);
+    expect(result.committed() && result.commit.applied() && result.commit.keys.size() == 2,
+           "cross-track shift commits both contents");
+    expect(near(effectiveMidi(store->get(a)->notes[0]), 62.0, 1e-3), "A: C4 up a step in C major is D4");
+    expect(near(effectiveMidi(store->get(b)->notes[0]), 67.0, 1e-3), "B: F#4 up a step in G major is G4");
+    expect(near(effectiveMidi(store->get(a)->notes[1]), 64.0, 1e-3)
+               && near(effectiveMidi(store->get(b)->notes[1]), 67.0, 1e-3),
+           "unselected notes keep their pitch");
+    expect(result.contents.size() == 2 && result.contents[0].changedNoteIndices == std::vector<std::size_t>{0}
+               && result.contents[1].changedNoteIndices == std::vector<std::size_t>{0},
+           "changed notes are reported per content");
+    expect(undo.undo() != nullptr && !undo.canUndo(), "the cross-track shift is ONE undo entry");
+    expect(near(effectiveMidi(store->get(a)->notes[0]), 60.0, 1e-3)
+               && near(effectiveMidi(store->get(b)->notes[0]), 66.0, 1e-3),
+           "one undo restores both contents");
+
+    // A content edited since it was read: nothing commits.
+    auto stale = targets;
+    stale[0].content.snapshot = store->get(a);
+    auto older = std::make_shared<EditableContentSnapshot>(*store->get(b));
+    older->notesRevision -= 1;
+    stale[1].content.snapshot = older;
+    const auto beforeStale = store->get(a);
+    auto refused = shiftNotesByScaleStepsAcrossContents(*commands, stale, ScaleStepShift{1, 0}, options);
+    expect(refused.status == HarmonyCommandStatus::StaleContent && refused.failedIndex == 1 && store->get(a) == beforeStale,
+           "a stale content refuses the whole cross-track edit");
+
+    auto repeated = targets;
+    repeated[1] = repeated[0];
+    expect(shiftNotesByScaleStepsAcrossContents(*commands, repeated, ScaleStepShift{1, 0}, options).status
+               == HarmonyCommandStatus::InvalidContent,
+           "a repeated key is refused");
+
+    // Copy pitch: both selections take the lead's pitch (unison), one undo step.
+    targets[0].content.snapshot = store->get(a);
+    targets[1].content.snapshot = store->get(b);
+    targets[0].selection = {0, 2};
+    targets[1].selection = {0, 1};
+    CopyPitchOptions copy;
+    auto copied = copyPitchFromReferenceAcrossContents(*commands, targets, {{lead, store->get(lead), projectionAt(0.0, 3.0)}},
+                                                       copy, options);
+    expect(copied.committed(), "cross-track copy pitch commits");
+    expect(near(effectiveMidi(store->get(a)->notes[0]), 72.0, 1e-3) && near(effectiveMidi(store->get(a)->notes[2]), 74.0, 1e-3)
+               && near(effectiveMidi(store->get(b)->notes[0]), 72.0, 1e-3),
+           "every selected note takes its reference note's pitch");
+    expect(copied.skipped.noOverlappingReference == 1 && near(effectiveMidi(store->get(b)->notes[1]), 67.0, 1e-3),
+           "a note without a reference is skipped and counted across contents");
+    expect(undo.undo() != nullptr && !undo.canUndo() && near(effectiveMidi(store->get(b)->notes[0]), 66.0, 1e-3),
+           "the cross-track copy is one undo entry");
+    expect(copyPitchFromReferenceAcrossContents(*commands, targets, {}, copy, options).status
+               == HarmonyCommandStatus::NoReference,
+           "no reference: NoReference");
+}
+
+void testAlignAcrossContents()
+{
+    auto fake = std::make_shared<FakeCommands>();
+    fake->self = fake;
+    const auto a = standaloneKey(50);
+    const auto b = standaloneKey(51);
+    const auto lead = standaloneKey(52);
+    fake->contents[a] = makeSnapshot({noteAt(1.0, 2.0, 60), noteAt(3.0, 4.0, 62)});
+    fake->contents[b] = makeSnapshot({noteAt(3.0, 4.0, 64), noteAt(6.0, 7.0, 65)});
+    fake->contents[lead] = makeSnapshot({noteAt(1.2, 2.0, 67), noteAt(3.3, 4.0, 69), noteAt(6.4, 7.0, 70)});
+    const auto originalA = fake->contents[a];
+    const auto originalB = fake->contents[b];
+    std::vector<HarmonyQuantizeTarget> targets{{{a, originalA, projectionAt(0.0)}, std::vector<std::size_t>{0}},
+                                               {{b, originalB, projectionAt(0.0)}, std::vector<std::size_t>{0}}};
+    HarmonyTimingCommandOptions options;
+    options.description = "Align timing";
+    auto result = alignTimingToReferenceAcrossContents(*fake, targets, {{lead, fake->contents[lead], projectionAt(0.0)}},
+                                                       1.0, false, options);
+    expect(result.committed() && result.changedContentCount == 2, "cross-track align changes both contents");
+    expect(fake->multiGridCommits == 1 && fake->lastMultiEntryCount == 2 && fake->gridCommits == 0
+               && fake->undo.cursor() == 1,
+           "cross-track align is one multi-content grid commit (one undo entry)");
+    expect(near(fake->contents[a]->timeGrid->tauForward(1.0), 1.2, 1e-6)
+               && near(fake->contents[b]->timeGrid->tauForward(3.0), 3.3, 1e-6),
+           "each selected note start lands on its reference");
+    expect(near(fake->contents[a]->timeGrid->tauForward(3.0), 3.0, 1e-6)
+               && near(fake->contents[b]->timeGrid->tauForward(6.0), 6.0, 1e-6),
+           "unselected notes keep their timing");
+    fake->undo.undo();
+    expect(fake->contents[a]->timeGrid == originalA->timeGrid && fake->contents[b]->timeGrid == originalB->timeGrid,
+           "one undo restores both grids");
+
+    auto ara = targets;
+    ara[1].content.key = ContentKey{DomainKind::ARAAudioModification, 9, 0};
+    expect(alignTimingToReferenceAcrossContents(*fake, ara, {{lead, fake->contents[lead], projectionAt(0.0)}}, 1.0,
+                                                false, options)
+                   .status
+               == HarmonyCommandStatus::Unavailable,
+           "an ARA content makes cross-track align unavailable");
+}
+
 void testHelpers()
 {
     auto snapshot = makeSnapshot({noteAt(0.0, 1.0, 60)});
@@ -430,6 +578,8 @@ int main()
     testCopyPitch();
     testAlignTiming();
     testQuantize();
+    testPitchAcrossContents();
+    testAlignAcrossContents();
     testHelpers();
     if (failures == 0)
         std::cout << "HarmonyCommandsTests: all passed\n";

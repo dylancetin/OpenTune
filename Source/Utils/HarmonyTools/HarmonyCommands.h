@@ -15,11 +15,17 @@
 //   - quantize timing across contents: one TimeGrid edit per content ->
 //     commitTimeGridEditsUndoable (all or nothing, one undo entry).
 //
+// Cross-track selections (several contents selected at once, MultiContentNoteSelection) use the
+// *AcrossContents forms: the pitch tools plan per content exactly as above and commit every
+// content's ShiftCents through MultiContentNoteEdit::applyPitchTargets (one undo step); align
+// timing commits one TimeGrid edit per content through commitTimeGridEditsUndoable.
+//
 // dryRun plans the same edit and commits nothing. Message thread only.
 #pragma once
 
 #include "HarmonyPlans.h"
 #include "TimingAlign.h"
+#include "../MultiContentNoteEdit.h"
 #include "../../Content/ContentEditCommands.h"
 #include "../../Content/EditableContentSnapshot.h"
 
@@ -233,6 +239,84 @@ HarmonyQuantizeCommandResult quantizeTimingAcrossContents(ContentEditCommands& c
                                                           const TimingQuantizeGrid& grid,
                                                           double strength,
                                                           const HarmonyTimingCommandOptions& options);
+
+// ---------------------------------------------------------------------------------------------
+// Cross-track selections (several contents, one undo step)
+// ---------------------------------------------------------------------------------------------
+
+/** One content of a cross-track pitch command: the placed content (its projection matters for copy
+    pitch only), its selected notes (an empty selection is skipped, never "all notes") and the
+    scale its own single-content command would use. */
+struct HarmonyPitchTarget
+{
+    HarmonyPlacedContent content;
+    std::vector<std::size_t> selection;
+    ScaleSnapConfig scale;
+};
+
+struct HarmonyMultiPitchCommandResult
+{
+    struct Content
+    {
+        ContentKey key;
+        NotePitchShiftPlan plan;
+        /** Positions whose pitch changes, ascending. */
+        std::vector<std::size_t> changedNoteIndices;
+        std::size_t outOfScaleCount = 0;
+    };
+    HarmonyCommandStatus status = HarmonyCommandStatus::NoChange;
+    /** One entry per target, same order. */
+    std::vector<Content> contents;
+    std::size_t changedNoteCount = 0;
+    std::size_t changedContentCount = 0;
+    std::size_t outOfScaleCount = 0;
+    HarmonySkipCounts skipped;
+    /** The target that made the command InvalidContent / StaleContent / CommitFailed. */
+    std::size_t failedIndex = 0;
+    /** Committed (not dryRun): the multi-content commit (keys carry the committed snapshots). */
+    MultiContentEditResult commit;
+
+    bool committed() const noexcept { return status == HarmonyCommandStatus::Committed; }
+};
+
+/** shiftNotesByScaleSteps over several contents, each in its own scale, as ONE undo step. Each
+    target's snapshot must still be current (its notesRevision is the expected revision). */
+HarmonyMultiPitchCommandResult shiftNotesByScaleStepsAcrossContents(ContentEditCommands& commands,
+                                                                    const std::vector<HarmonyPitchTarget>& targets,
+                                                                    ScaleStepShift shift,
+                                                                    const HarmonyPitchCommandOptions& options);
+
+/** copyPitchFromReference over several contents as ONE undo step. `references` must not contain
+    any target (a selected note is never its own reference). */
+HarmonyMultiPitchCommandResult copyPitchFromReferenceAcrossContents(
+    ContentEditCommands& commands,
+    const std::vector<HarmonyPitchTarget>& targets,
+    const std::vector<HarmonyPlacedContent>& references,
+    const CopyPitchOptions& copy,
+    const HarmonyPitchCommandOptions& options);
+
+struct HarmonyMultiAlignCommandResult
+{
+    HarmonyCommandStatus status = HarmonyCommandStatus::NoChange;
+    /** One plan per target, same order. */
+    std::vector<TimingAlignPlan> plans;
+    std::size_t changedContentCount = 0;
+    std::size_t notesWithoutReference = 0;
+    std::size_t failedIndex = 0;
+    ContentTimeGridMultiCommitResult commit;
+
+    bool committed() const noexcept { return status == HarmonyCommandStatus::Committed; }
+};
+
+/** alignTimingToReference over several contents (each with its selection; empty = all notes, as
+    the single form), one TimeGrid edit per content, committed all or nothing as ONE undo step. */
+HarmonyMultiAlignCommandResult alignTimingToReferenceAcrossContents(
+    ContentEditCommands& commands,
+    const std::vector<HarmonyQuantizeTarget>& targets,
+    const std::vector<HarmonyPlacedContent>& references,
+    double strength,
+    bool alignEnds,
+    const HarmonyTimingCommandOptions& options);
 
 /** The project grid divisions a quantize can snap to (SnapSettings::Mode Beat / Bar / Second). */
 enum class HarmonyGridDivision : std::uint8_t { Sixteenth, Bar, Second };
