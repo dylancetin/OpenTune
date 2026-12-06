@@ -2545,8 +2545,16 @@ void OpenTuneAudioProcessorEditor::referencePlacementActivationRequested(const C
         for (const auto& track : tracks)
             if ((target = pickFrom(track)) != nullptr)
                 break;
-    if (target != nullptr)
-        activateAraRegion(target);
+    if (target == nullptr)
+        return;
+
+    // 原地激活（与 standalone 相同）：镜头保持在用户点击时的位置。激活改变呈现 identity，
+    // syncContentProjectionToPianoRoll 会恢复该 placement 记住的镜头或 fitToScreen；
+    // 时间轴是宿主播放时间，切换前后坐标一致，直接恢复点击时的视口即可。
+    const auto viewport = pianoRoll_.viewportState();
+    activateAraRegion(target);
+    pianoRoll_.cancelPendingInitialF0View();
+    pianoRoll_.restoreViewportState(viewport);
 #else
     juce::ignoreUnused(contentKey, trackKey);
 #endif
