@@ -7344,7 +7344,8 @@ HarmonyActions::Context PianoRollComponent::buildHarmonyContext()
             reference.content.key = placement.contentKey;
             reference.content.snapshot = readSnapshotFor(placement.contentKey);
             reference.content.projection = placement.projection;
-            reference.role = placement.role;
+            // Same-track inactive content (Capture segments) can be read, never edited.
+            reference.role = placement.sameTrackInactive ? PlacementRole::Reference : placement.role;
             reference.trackKey = placement.trackKey;
             if (reference.content.snapshot != nullptr)
                 references.push_back(std::move(reference));

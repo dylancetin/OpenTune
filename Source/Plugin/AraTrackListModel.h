@@ -266,14 +266,18 @@ bool sharesContentWith(const std::vector<Placement>& trackPlacements, const Cont
 // 因此仍留在概览条里。
 // ---------------------------------------------------------------------------
 
-/** 活动 key 的 placement 为 Active，其余为 Editable（activeKey 无效时全部 Editable）。 */
+/** 活动 key 的 placement 为 Active，其余为 Editable（activeKey 无效时全部 Editable）。
+    Inactive segments also get sameTrackInactive = true: Editable here only keeps the waveform;
+    cross-track selection, multi-content edits and harmony targets must skip them. */
 template <typename Placement>
 void assignCaptureSegmentRoles(std::vector<Placement>& placements, const ContentKey& activeKey)
 {
     using Role = decltype(Placement::role);
-    for (auto& placement : placements)
-        placement.role = activeKey.isValid() && placement.contentKey == activeKey ? Role::Active
-                                                                                  : Role::Editable;
+    for (auto& placement : placements) {
+        const bool active = activeKey.isValid() && placement.contentKey == activeKey;
+        placement.role = active ? Role::Active : Role::Editable;
+        placement.sameTrackInactive = !active;
+    }
 }
 
 /**

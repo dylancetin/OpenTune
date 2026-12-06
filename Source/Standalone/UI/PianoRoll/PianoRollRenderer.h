@@ -43,6 +43,11 @@ struct TimelineContentPlacement
     PlacementRole role{PlacementRole::Active};
     // 不透明的所属轨道身份（standalone：轨道 id 字符串；ARA：region-sequence key）。空 = 未知。
     juce::String trackKey;
+    // Inactive content of the edited track itself (Capture mode's inactive segments). Such a
+    // placement has role Editable only so its waveform stays registered: it is inert to editing
+    // tools, never part of a cross-track selection or multi-content edit, and never a harmony
+    // target (only click-to-activate). Always false for ghost-track placements.
+    bool sameTrackInactive{false};
 
     bool isValid() const noexcept
     {
