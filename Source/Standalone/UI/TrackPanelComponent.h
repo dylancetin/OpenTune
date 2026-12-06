@@ -221,6 +221,9 @@ static constexpr int DEFAULT_VISIBLE_TRACKS = kDefaultVisibleTracks; // 默认�
         void setDisplayState(NoteEditorDisplayState state);
         NoteEditorDisplayState getDisplayState() const noexcept { return state_; }
         void setAccentColour(juce::Colour colour);
+        /** 该轨道（在音符编辑器中显示时）与活动内容共享音频：显示提示标记与说明。 */
+        void setSharesActiveContent(bool shares);
+        bool sharesActiveContent() const noexcept { return sharesActiveContent_; }
         /** 语言切换后刷新无障碍标题（tooltip 每次按需取本地化文本）。 */
         void refreshAccessibleText();
 
@@ -230,6 +233,7 @@ static constexpr int DEFAULT_VISIBLE_TRACKS = kDefaultVisibleTracks; // 默认�
     private:
         NoteEditorDisplayState state_ = NoteEditorDisplayState::Hidden;
         juce::Colour accent_{0xFF4A90D9};
+        bool sharesActiveContent_ = false;
     };
 
     // 音量旋钮的自定义 LookAndFeel
@@ -574,6 +578,10 @@ public:
     // 音符编辑器显示状态（只更新按钮，不通知监听者）
     void setTrackNoteEditorDisplay(int trackId, bool showInEditor, bool editableInEditor);
     NoteEditorDisplayState getTrackNoteEditorDisplay(int trackId) const;
+    // 显示在音符编辑器中的轨道与活动内容共享 ContentKey（share 复制）：其 placement 不作为
+    // ghost 显示，眼睛按钮上给出非阻塞提示（编辑同时作用于两者）。只更新按钮。
+    void setTrackSharesActiveContent(int trackId, bool shares);
+    bool isTrackSharingActiveContent(int trackId) const;
     void refreshLocalizedText();
 
     void setTrackLevel(int trackId, float levelDB);

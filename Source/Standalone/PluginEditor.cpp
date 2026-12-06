@@ -9,6 +9,7 @@
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_gui_extra/juce_gui_extra.h>
+#include <array>
 #include <utility>
 
 #include "UI/UIColors.h"
@@ -3977,6 +3978,7 @@ void OpenTuneAudioProcessorEditor::refreshPianoRollReferencePlacements(int activ
 {
     std::vector<PianoRollComponent::TimelineContentPlacement> placements;
     std::set<ContentKey> referenceKeys;
+    std::array<bool, OpenTuneAudioProcessor::MAX_TRACKS> sharesActiveContent{};
     if (auto* arrangement = processorRef_.getStandaloneArrangement()) {
         const int visibleCount = trackPanel_.getVisibleTrackCount();
         const ContentKey activeKey = pianoRoll_.editedContentKey();
@@ -3986,7 +3988,11 @@ void OpenTuneAudioProcessorEditor::refreshPianoRollReferencePlacements(int activ
             if (view.trackId == activeTrack || view.trackId >= visibleCount || !view.showInNoteEditor)
                 continue;
             for (const auto& placement : view.placements) {
-                // share 模式复制出的同 key placement：活动内容不再作为 ghost 出现
+                // share 模式复制出的同 key placement：活动内容不再作为 ghost 出现，
+                // 轨道卡片上提示 "与活动轨道共享音频"（spec §3.2.10）
+                if (placement.isValid() && activeKey.isValid() && placement.contentKey == activeKey
+                    && view.trackId >= 0 && view.trackId < OpenTuneAudioProcessor::MAX_TRACKS)
+                    sharesActiveContent[static_cast<size_t>(view.trackId)] = true;
                 if (!placement.isValid() || (activeKey.isValid() && placement.contentKey == activeKey))
                     continue;
                 PianoRollComponent::TimelineContentPlacement reference;
@@ -4001,6 +4007,8 @@ void OpenTuneAudioProcessorEditor::refreshPianoRollReferencePlacements(int activ
         }
     }
     pianoRollReferenceKeys_ = std::move(referenceKeys);
+    for (int trackId = 0; trackId < OpenTuneAudioProcessor::MAX_TRACKS; ++trackId)
+        trackPanel_.setTrackSharesActiveContent(trackId, sharesActiveContent[static_cast<size_t>(trackId)]);
     pianoRoll_.setDerivedReferencePlacements(std::move(placements));
 }
 

@@ -102,14 +102,34 @@ void NoteEditorDisplayButton::setAccentColour(juce::Colour colour)
     repaint();
 }
 
+namespace {
+juce::String sharedContentWarningText()
+{
+    return LOC_RAW("Shares audio with the active track - edits apply to both");
+}
+} // namespace
+
+void NoteEditorDisplayButton::setSharesActiveContent(bool shares)
+{
+    if (sharesActiveContent_ == shares)
+        return;
+    sharesActiveContent_ = shares;
+    refreshAccessibleText();
+    repaint();
+}
+
 void NoteEditorDisplayButton::refreshAccessibleText()
 {
     setTitle(LOC(kShowInNoteEditor));
+    juce::String description;
     switch (state_) {
-        case NoteEditorDisplayState::Hidden:   setDescription(LOC(kNoteEditorDisplayHidden)); break;
-        case NoteEditorDisplayState::Visible:  setDescription(LOC(kNoteEditorDisplayVisible)); break;
-        case NoteEditorDisplayState::Editable: setDescription(LOC(kNoteEditorDisplayEditable)); break;
+        case NoteEditorDisplayState::Hidden:   description = LOC(kNoteEditorDisplayHidden); break;
+        case NoteEditorDisplayState::Visible:  description = LOC(kNoteEditorDisplayVisible); break;
+        case NoteEditorDisplayState::Editable: description = LOC(kNoteEditorDisplayEditable); break;
     }
+    if (sharesActiveContent_)
+        description << ". " << sharedContentWarningText();
+    setDescription(description);
 }
 
 juce::String NoteEditorDisplayButton::getTooltip()
@@ -120,7 +140,10 @@ juce::String NoteEditorDisplayButton::getTooltip()
         case NoteEditorDisplayState::Visible:  stateText = LOC(kNoteEditorDisplayVisible); break;
         case NoteEditorDisplayState::Editable: stateText = LOC(kNoteEditorDisplayEditable); break;
     }
-    return LOC(kNoteEditorDisplayTooltip) + " (" + stateText + ")";
+    auto tip = LOC(kNoteEditorDisplayTooltip) + " (" + stateText + ")";
+    if (sharesActiveContent_)
+        tip << "\n" << sharedContentWarningText();
+    return tip;
 }
 
 void NoteEditorDisplayButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
@@ -161,6 +184,13 @@ void NoteEditorDisplayButton::paintButton(juce::Graphics& g, bool shouldDrawButt
         const float bx = bounds.getRight() - 3.0f;
         const float by = bounds.getBottom() - 3.0f;
         g.drawLine(bx - 6.0f, by, bx, by - 6.0f, 2.0f);
+    }
+
+    if (sharesActiveContent_) {
+        // 共享音频提示：右上角琥珀色小圆点（说明在 tooltip / 无障碍描述里）。
+        const float r = 2.5f;
+        g.setColour(UIColors::statusProcessing);
+        g.fillEllipse(bounds.getRight() - 2.0f * r - 0.5f, bounds.getY() + 0.5f, 2.0f * r, 2.0f * r);
     }
 }
 
@@ -937,6 +967,20 @@ void TrackPanelComponent::setTrackNoteEditorDisplay(int trackId, bool showInEdit
     const auto state = editableInEditor ? NoteEditorDisplayState::Editable
         : (showInEditor ? NoteEditorDisplayState::Visible : NoteEditorDisplayState::Hidden);
     tracks_[trackId].noteEditorButton.setDisplayState(state);
+}
+
+void TrackPanelComponent::setTrackSharesActiveContent(int trackId, bool shares)
+{
+    if (trackId < 0 || trackId >= MAX_TRACKS)
+        return;
+    tracks_[trackId].noteEditorButton.setSharesActiveContent(shares);
+}
+
+bool TrackPanelComponent::isTrackSharingActiveContent(int trackId) const
+{
+    if (trackId < 0 || trackId >= MAX_TRACKS)
+        return false;
+    return tracks_[trackId].noteEditorButton.sharesActiveContent();
 }
 
 NoteEditorDisplayState TrackPanelComponent::getTrackNoteEditorDisplay(int trackId) const
