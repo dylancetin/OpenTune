@@ -147,6 +147,10 @@ juce::PopupMenu MenuBarComponent::getMenuForIndex(int topLevelMenuIndex, const j
                 menu.addItem(EditRegenerateNotes, LOC(kRegenerateNotes),
                              snapshot != nullptr && ContentEditCommands::canGenerateNotesOnly(*snapshot));
             }
+            if (addHarmonyMenu) {
+                menu.addSeparator();
+                addHarmonyMenu(menu, HarmonyMenuBase);
+            }
             break;
         }
         case 2:  // View
@@ -220,6 +224,11 @@ juce::PopupMenu MenuBarComponent::getMenuForIndex(int topLevelMenuIndex, const j
 void MenuBarComponent::menuItemSelected(int menuItemID, int topLevelMenuIndex)
 {
     juce::ignoreUnused(topLevelMenuIndex);
+    if (menuItemID > HarmonyMenuBase && menuItemID < HarmonyMenuBase + HarmonyMenuSize) {
+        if (performHarmonyMenuItem)
+            performHarmonyMenuItem(menuItemID, HarmonyMenuBase);
+        return;
+    }
     switch (menuItemID)
     {
         case ImportAudio:

@@ -948,6 +948,8 @@ public:
                 KeyShortcutConfig::ShortcutId::ToolAutoTune,
                 KeyShortcutConfig::ShortcutId::CancelSelection,
                 KeyShortcutConfig::ShortcutId::Eq,
+                KeyShortcutConfig::ShortcutId::HarmonyScaleStepUp,
+                KeyShortcutConfig::ShortcutId::HarmonyScaleStepDown,
             };
         } else {
             generalIds_ = {
@@ -968,6 +970,8 @@ public:
                 KeyShortcutConfig::ShortcutId::ToolAutoTune, KeyShortcutConfig::ShortcutId::ToolTimeTool,
                 KeyShortcutConfig::ShortcutId::CancelSelection,
                 KeyShortcutConfig::ShortcutId::Eq,
+                KeyShortcutConfig::ShortcutId::HarmonyScaleStepUp,
+                KeyShortcutConfig::ShortcutId::HarmonyScaleStepDown,
             };
         }
         opentuneIds_ = {

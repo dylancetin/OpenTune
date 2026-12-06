@@ -643,6 +643,13 @@ OpenTuneAudioProcessorEditor::OpenTuneAudioProcessorEditor(OpenTuneAudioProcesso
     menuBar_.noteGenerationContext = [this] {
         return std::make_pair(pianoRoll_.editedContentKey(), pianoRoll_.getCurrentAutoTuneParams());
     };
+    // Edit > Harmony: the piano roll's Harmony menu (same actions as its right-click bar).
+    menuBar_.addHarmonyMenu = [this](juce::PopupMenu& menu, int firstItemId) {
+        pianoRoll_.getHarmonyActions().addHarmonySubmenu(menu, firstItemId, &pianoRoll_.getShortcutSettings());
+    };
+    menuBar_.performHarmonyMenuItem = [this](int itemId, int firstItemId) {
+        return pianoRoll_.getHarmonyActions().performMenuItem(itemId, firstItemId);
+    };
 
 #if JUCE_MAC
     // Populate the macOS system menu bar with File/Edit/View menus.

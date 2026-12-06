@@ -870,6 +870,8 @@ void PianoRollComponent::showToolMenuFromKeyboard()
                                               .getDisplayNames();
         menu.addItem(std::move(item));
     }
+    menu.addSeparator();
+    harmonyActions_->addHarmonySubmenu(menu, kHarmonyMenuFirstId, &shortcutSettings_);
 
     // Open on the current tool, highlighted, so Enter works at once (without a highlight JUCE
     // ignores the first Enter although NVDA already reads an item).
@@ -888,6 +890,8 @@ void PianoRollComponent::showToolMenuFromKeyboard()
                                return;
                            // Bring focus back to the notes whether a tool was chosen or Esc pressed.
                            safeThis->grabKeyboardFocus();
+                           if (safeThis->harmonyActions_->performMenuItem(result, kHarmonyMenuFirstId))
+                               return;
                            if (result > 0) {
                                const auto tool = static_cast<ToolId>(result - 1);
                                safeThis->setCurrentTool(tool);
@@ -1027,6 +1031,36 @@ void PianoRollComponent::showToolSelectionBar(juce::Point<int> screenPos)
         bool showArrow_;
     };
 
+    // Harmony button: two stacked notes (an interval), opens the Harmony menu.
+    class HarmonyToolBarButton : public juce::Button {
+    public:
+        HarmonyToolBarButton() : juce::Button(LOC_RAW("Harmony")) {}
+
+        void paintButton(juce::Graphics& g, bool highlighted, bool) override {
+            auto bounds = getLocalBounds().toFloat().reduced(1.0f);
+            if (highlighted) {
+                g.setColour(juce::Colours::white.withAlpha(0.22f));
+                g.fillRoundedRectangle(bounds, UIColors::currentThemeStyle().controlRadius);
+            }
+            const float size = bounds.getWidth() * 0.55f;
+            auto icon = bounds.withSizeKeepingCentre(size, size);
+            const float headW = size * 0.34f;
+            const float headH = size * 0.24f;
+            juce::Path path;
+            path.addEllipse(icon.getX(), icon.getBottom() - headH, headW, headH);
+            path.addEllipse(icon.getX() + size * 0.5f, icon.getBottom() - headH - size * 0.32f, headW, headH);
+            path.addRectangle(icon.getX() + headW - 1.5f, icon.getY() + size * 0.22f, 1.5f, size * 0.78f - headH * 0.5f);
+            path.addRectangle(icon.getX() + size * 0.5f + headW - 1.5f, icon.getY(), 1.5f,
+                              size * 0.68f - headH * 0.5f);
+            path.addRectangle(icon.getX() + headW - 1.5f, icon.getY() + size * 0.18f, size * 0.5f + 1.5f, 2.0f);
+            path.applyTransform(juce::AffineTransform::rotation(-0.12f, icon.getCentreX(), icon.getCentreY()));
+            g.setColour(UIColors::currentThemeId() == ThemeId::Overdose
+                            ? juce::Colour(Overdose::Colors::PrimaryPink).withAlpha(0.85f)
+                            : UIColors::textPrimary);
+            g.fillPath(path);
+        }
+    };
+
     // ── 弹出条容器 ────────────────────────────────────────────────
     class ToolBarPopup : public juce::Component {
     public:
@@ -1070,6 +1104,21 @@ void PianoRollComponent::showToolSelectionBar(juce::Point<int> screenPos)
             }
             pitchButtonIdx_ = pitchIdx;
 
+            // Harmony: opens the Harmony menu (scale-degree shift, copy pitch / align to the ghost tracks, quantize).
+            harmonyButton_ = std::make_unique<HarmonyToolBarButton>();
+            harmonyButton_->setTooltip(LOC_RAW("Harmony"));
+            harmonyButton_->onClick = [this]() {
+                juce::Component::SafePointer<PianoRollComponent> safeOwner(&owner_);
+                const auto screenPos = harmonyButton_->getScreenBounds().getBottomLeft();
+                juce::MessageManager::callAsync([safeOwner, screenPos] {
+                    if (safeOwner == nullptr)
+                        return;
+                    safeOwner->dismissToolPopup();
+                    safeOwner->showHarmonyMenu(screenPos);
+                });
+            };
+            addAndMakeVisible(*harmonyButton_);
+
             for (const auto& si : subItems) {
                 auto btn = std::make_unique<ToolIconButton>(
                     owner_, si.id, si.iconFactory(),
@@ -1095,6 +1144,8 @@ void PianoRollComponent::showToolSelectionBar(juce::Point<int> screenPos)
                 mainButtons_[i]->setBounds(x, pad_, mainWidths_[i], btnSize_);
                 x += mainWidths_[i] + gap_;
             }
+            if (harmonyButton_ != nullptr)
+                harmonyButton_->setBounds(x, pad_, btnSize_, btnSize_);
 
             if (showSub) {
                 int sx;
@@ -1120,6 +1171,8 @@ void PianoRollComponent::showToolSelectionBar(juce::Point<int> screenPos)
             for (int i = 0; i < static_cast<int>(mainButtons_.size()); ++i)
                 totalW += mainWidths_[i] + gap_;
             if (!mainButtons_.empty()) totalW -= gap_;
+            if (harmonyButton_ != nullptr)
+                totalW += gap_ + btnSize_;
 
             setSize(totalW, totalH);
 
@@ -1193,6 +1246,7 @@ void PianoRollComponent::showToolSelectionBar(juce::Point<int> screenPos)
         std::vector<std::unique_ptr<ToolIconButton>> mainButtons_;
         std::vector<int> mainWidths_;
         std::vector<std::unique_ptr<ToolIconButton>> subButtons_;
+        std::unique_ptr<juce::Button> harmonyButton_;
     };
 
     auto popup = std::make_unique<ToolBarPopup>(
@@ -1239,6 +1293,7 @@ PianoRollComponent::PianoRollComponent(const PlayHeadState& playHeadState,
     initializeUIComponents();
     initializeRenderer();
     initializeToolHandler();
+    harmonyActions_ = std::make_unique<HarmonyActions>(buildHarmonyContext(), *this);
     // The vertical scroll bar is mouse-only; NVDA read it as "scroll bar 0".
     verticalScrollBar_.setAccessible(false);
 }
@@ -6341,6 +6396,14 @@ bool PianoRollComponent::keyPressed(const juce::KeyPress& key) {
         listeners_.call([](Listener& l) { l.redoRequested(); });
         return true;
     }
+    if (matchesShortcut(KeyShortcutConfig::ShortcutId::HarmonyScaleStepUp, key)) {
+        harmonyActions_->shiftByScaleSteps({1, 0});
+        return true;
+    }
+    if (matchesShortcut(KeyShortcutConfig::ShortcutId::HarmonyScaleStepDown, key)) {
+        harmonyActions_->shiftByScaleSteps({-1, 0});
+        return true;
+    }
     if (matchesShortcut(KeyShortcutConfig::ShortcutId::Copy, key)) {
         copySelectedNotes();
         return true;
@@ -7239,6 +7302,90 @@ void PianoRollComponent::cancelPendingAudition()
 {
     pendingAuditionNoteIndex_ = -1;
     pendingAuditionContentKey_ = {};
+}
+
+void PianoRollComponent::showHarmonyMenu(juce::Point<int> screenPos)
+{
+    auto menu = harmonyActions_->buildMenu(kHarmonyMenuFirstId, &shortcutSettings_);
+    juce::Component::SafePointer<PianoRollComponent> safeThis(this);
+    menu.showMenuAsync(juce::PopupMenu::Options()
+                           .withTargetComponent(this)
+                           .withTargetScreenArea({screenPos.x, screenPos.y, 1, 1}),
+                       [safeThis](int result) {
+                           if (safeThis == nullptr)
+                               return;
+                           safeThis->grabKeyboardFocus();
+                           safeThis->harmonyActions_->performMenuItem(result, kHarmonyMenuFirstId);
+                       });
+}
+
+HarmonyActions::Context PianoRollComponent::buildHarmonyContext()
+{
+    HarmonyActions::Context context;
+    context.getCommands = [this]() { return contentCommands_.get(); };
+    context.getEditedContent = [this]() {
+        HarmonyTools::HarmonyPlacedContent content;
+        const auto* placement = findEditedPlacement();
+        if (placement == nullptr)
+            return content;
+        content.key = placement->contentKey;
+        content.snapshot = readSnapshotFor(placement->contentKey);
+        content.projection = placement->projection;
+        return content;
+    };
+    context.getSelectedNoteIndices = [this]() { return interactionState_.noteSelection.selectedIndices; };
+    context.getReferencePlacements = [this]() {
+        std::vector<HarmonyActions::ReferencePlacement> references;
+        for (const auto& placement : timelineContentPlacements_) {
+            if (placement.role == PlacementRole::Active || placement.contentKey == editedContentKey_
+                || !placement.isValid())
+                continue;
+            HarmonyActions::ReferencePlacement reference;
+            reference.content.key = placement.contentKey;
+            reference.content.snapshot = readSnapshotFor(placement.contentKey);
+            reference.content.projection = placement.projection;
+            reference.role = placement.role;
+            reference.trackKey = placement.trackKey;
+            if (reference.content.snapshot != nullptr)
+                references.push_back(std::move(reference));
+        }
+        return references;
+    };
+    // Pitch snap's scale: the one mapping entry ScaleUiMapping, as getActiveScaleSnap.
+    context.getScale = [this]() { return makeScaleSnapConfigFromUi(scaleRootNote_, scaleType_); };
+    context.getCorrectionParams = [this]() {
+        NoteGeneratorParams params;
+        params.retuneSpeed = currentRetuneSpeed_;
+        params.vibratoDepth = currentVibratoDepth_;
+        params.vibratoRate = currentVibratoRate_;
+        return params;
+    };
+    context.getGridStepSeconds = [this]() {
+        if (processor_ == nullptr)
+            return 0.0;
+        // The project grid at the snap division (Beat = 1/16, Bar, Second); 1/16 when snap is off.
+        const auto snap = processor_->getSnapSettings();
+        auto division = HarmonyTools::HarmonyGridDivision::Sixteenth;
+        if (snap.mode == SnapSettings::Mode::Bar)
+            division = HarmonyTools::HarmonyGridDivision::Bar;
+        else if (snap.mode == SnapSettings::Mode::Second)
+            division = HarmonyTools::HarmonyGridDivision::Second;
+        return HarmonyTools::harmonyGridStepSeconds(division, processor_->getBpm());
+    };
+    context.applyCommittedNotes = [this](const ContentCommitSnapshot& committed) {
+        if (committed == nullptr)
+            return;
+        applyCommittedContentEditSync(committed);
+        listeners_.call([](Listener& listener) { listener.contentEdited(); });
+    };
+    context.timeGridCommitted = [this]() {
+        if (auto snap = readEditedSnapshot())
+            lastKnownTimeGridRevision_ = snap->timeGridRevision;
+        requestContentRedraw();
+        listeners_.call([](Listener& listener) { listener.contentEdited(); });
+    };
+    context.announce = [this](const juce::String& text) { announceForAccessibility(text); };
+    return context;
 }
 
 void PianoRollComponent::handleRenderTerminal(ContentKey key, bool completed)

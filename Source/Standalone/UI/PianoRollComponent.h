@@ -48,6 +48,7 @@
 #include "PianoRoll/PianoRollTimeMap.h"
 
 #include "PianoRoll/PianoRollToolHandler.h"
+#include "PianoRoll/HarmonyActions.h"
 #include "PianoRoll/InteractionState.h"
 #include "PianoRoll/EqPopupComponent.h"
 #include "TimelineViewportCamera.h"
@@ -313,6 +314,11 @@ public:
      * 显式模式（setTimelineContentPlacements）下只保存、不生效。
      */
     void setDerivedReferencePlacements(std::vector<TimelineContentPlacement> placements);
+
+    /** The Harmony menu (scale-degree shift, copy pitch / align timing to the ghost tracks, quantize
+     *  across tracks). Editors add it to their Edit menu with addHarmonySubmenu/performMenuItem. */
+    HarmonyActions& getHarmonyActions() noexcept { return *harmonyActions_; }
+    const KeyShortcutConfig::KeyShortcutSettings& getShortcutSettings() const noexcept { return shortcutSettings_; }
 
     void setPlayheadColour(juce::Colour colour) {
         playheadColour_ = colour;
@@ -816,6 +822,11 @@ private:
     
     std::unique_ptr<PianoRollRenderer> renderer_;
     std::unique_ptr<PianoRollToolHandler> toolHandler_;
+    std::unique_ptr<HarmonyActions> harmonyActions_;
+    HarmonyActions::Context buildHarmonyContext();
+    void showHarmonyMenu(juce::Point<int> screenPos);
+    /** First item id of the Harmony submenu inside the piano roll's own menus. */
+    static constexpr int kHarmonyMenuFirstId = 1000;
     mutable WaveformMipmapCache waveformMipmapCache_;
     // F0 投影点列设备无关缓存（快照/投影/scheme 键控，绘制 pass 末尾裁剪）
     F0VisualCacheStore f0VisualCache_;
