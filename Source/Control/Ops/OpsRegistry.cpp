@@ -10,6 +10,7 @@
 #include "ContentReadOps.h"
 #include "ContentTuneOps.h"
 #include "ExportOps.h"
+#include "HarmonyOps.h"
 #include "ImportOps.h"
 #include "JobOps.h"
 #include "PrefsOps.h"
@@ -92,6 +93,8 @@ void registerControlMethods(ControlMethodTable& table)
     registerPrefsOps(table);       // prefs.set
     registerAudioDeviceOps(table); // audio.get, audio.set
     registerAppQuitOps(table);     // app.quit
+    registerHarmonyOps(table);     // harmony.shiftScaleDegree, harmony.copyPitchFromReference,
+                                   // harmony.alignTimingToReference, harmony.quantizeTiming
 }
 
 ControlOpContext::ControlOpContext(OpenTuneAudioProcessor& processor, StandaloneUiControl* bridge,

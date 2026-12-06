@@ -62,6 +62,10 @@ constexpr MethodCapability kMethods[] = {
     {"audio.get", "audio.device"},
     {"audio.set", "audio.device"},
     {"app.quit", "app.quit"},
+    {"harmony.shiftScaleDegree", "harmony.v1"},
+    {"harmony.copyPitchFromReference", "harmony.v1"},
+    {"harmony.alignTimingToReference", "harmony.v1"},
+    {"harmony.quantizeTiming", "harmony.v1"},
 };
 
 constexpr double kMaxIntegerId = 9007199254740991.0; // 2^53 - 1

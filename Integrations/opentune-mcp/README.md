@@ -1,6 +1,6 @@
 # opentune-mcp
 
-OpenTune Standalone 的本地 MCP stdio 服务。提供 45 个工具：44 个工具对应现有 Control API 方法，`instances_list` 发现本机实例。编辑、预览、撤销、dirty 和音频处理均由 OpenTune 的共享产品命令执行。
+OpenTune Standalone 的本地 MCP stdio 服务。提供 49 个工具：48 个工具对应现有 Control API 方法，`instances_list` 发现本机实例。编辑、预览、撤销、dirty 和音频处理均由 OpenTune 的共享产品命令执行。
 
 ## 安装与启动
 
@@ -105,6 +105,21 @@ API handles、cursor、revision 和绝对秒数原样传递。`ContentSec`、`Ti
 ```
 
 提交时将 `dryRun` 改为 `false`。`REVISION_CONFLICT` 后重新读取状态并决定修改内容。工程重开后使用新 handles；应用重启后重新发现 instanceId。
+
+和声工具（能力 `harmony.v1`）：先用 `track_set` 把主旋律轨道设为 `showInEditor`（它成为参考轨），再对和声轨的内容调用。例如按主旋律做低三度和声，工具 `harmony_copy_pitch_from_reference`：
+
+```json
+{
+  "instanceId": "<instance>",
+  "contentId": "<harmony content>",
+  "expectedRevision": "<revision>",
+  "interval": -3,
+  "matchExactCents": false,
+  "dryRun": true
+}
+```
+
+`harmony_shift_scale_degree` 按调内音级移动音符（`interval` 3 = 上三度），`harmony_align_timing_to_reference` 把音符起点（`alignEnds` 时含结尾）对齐参考轨，`harmony_quantize_timing` 把多个内容一次量化到工程网格或参考轨音符起点（一步撤销）。没有重叠参考音符的音符列在 `harmony.skipped`，不在调内的列在 `harmony.outOfScale`。
 
 导出，工具 `export_start`：
 

@@ -106,6 +106,9 @@ if(OPENTUNE_ENABLE_CONTROL_API)
         Source/Control/Edit/TimeGridOps.h
         Source/Control/Ops/TimingOps.cpp
         Source/Control/Ops/TimingOps.h
+        # Harmony tools: harmony.* adapters over the shared HarmonyCommands (Utils/HarmonyTools).
+        Source/Control/Ops/HarmonyOps.cpp
+        Source/Control/Ops/HarmonyOps.h
         # Project files: project.save, project.saveAs, project.open (jobs on the editor's project session and worker pool,
         # reached through the bridge) and project.clearRecent.
         Source/Control/Ops/ProjectOps.cpp
