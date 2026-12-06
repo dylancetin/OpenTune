@@ -921,6 +921,8 @@ set(OPENTUNE_COMMON_SOURCES
         Source/Utils/SelectedNoteEqEdit.h
         Source/Utils/SelectedNoteDeleteEdit.cpp
         Source/Utils/SelectedNoteDeleteEdit.h
+        Source/Utils/MultiContentNoteEdit.cpp
+        Source/Utils/MultiContentNoteEdit.h
         Source/Utils/PasteTopologyEdit.cpp
         Source/Utils/PasteTopologyEdit.h
         Source/Utils/ScissorsTopologyEdit.cpp
@@ -965,6 +967,10 @@ set(OPENTUNE_COMMON_SOURCES
         # attached to exactly one SharedCode target below)
         Source/Content/ContentKey.h
         Source/Content/ContentEditCommands.cpp
+        Source/Content/MultiContentCommit.cpp
+        Source/Content/MultiContentCommit.h
+        Source/Content/RoutedContentEditCommands.cpp
+        Source/Content/RoutedContentEditCommands.h
         Source/Content/DomainContentOwner.h
         Source/Content/AnalysisState.h
         Source/Content/ContentState.h
