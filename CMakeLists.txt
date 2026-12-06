@@ -90,7 +90,8 @@ endif()
 # ==============================================================================
 # JUCE Configuration
 # ==============================================================================
-set(OPENTUNE_JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/JUCE-master")
+set(OPENTUNE_JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/JUCE-master" CACHE PATH
+    "Patched JUCE 8.0.12 checkout (default: <source>/JUCE-master)")
 set(JUCE_SOURCE_DIR "${OPENTUNE_JUCE_DIR}" CACHE INTERNAL "Vendored JUCE source root")
 set(JUCE_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/JUCE" CACHE INTERNAL "Vendored JUCE binary root")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/OpenTuneJuceVST3ClientOverlay.cmake")
@@ -324,8 +325,26 @@ elseif(APPLE)
             CACHE PATH "ONNX Runtime root directory" FORCE)
     endif()
 
+elseif(UNIX)
+    # ---- Linux x86_64: ONNX Runtime 1.24.4 CPU ----
+    # Layout: <root>/include/*.h and <root>/lib/libonnxruntime.so*, as in the official
+    # onnxruntime-linux-x64 tarball (or the linux-x64 natives of the
+    # Microsoft.ML.OnnxRuntime NuGet package; see scripts/linux/fetch-deps.sh).
+    set(OPENTUNE_LINUX TRUE)
+    set(OPENTUNE_ONNXRUNTIME_VERSION "1.24.4")
+    set(OPENTUNE_DEFAULT_ONNXRUNTIME_ROOT
+        "${OPENTUNE_THIRDPARTY_DIR}/onnxruntime-linux-x64-${OPENTUNE_ONNXRUNTIME_VERSION}")
+    if(NOT DEFINED ONNXRUNTIME_ROOT OR "${ONNXRUNTIME_ROOT}" STREQUAL "")
+        set(ONNXRUNTIME_ROOT "${OPENTUNE_DEFAULT_ONNXRUNTIME_ROOT}"
+            CACHE PATH "ONNX Runtime root directory" FORCE)
+    elseif(NOT EXISTS "${ONNXRUNTIME_ROOT}" AND EXISTS "${OPENTUNE_DEFAULT_ONNXRUNTIME_ROOT}")
+        message(STATUS "ONNXRUNTIME_ROOT reset to bundled dependency path: ${OPENTUNE_DEFAULT_ONNXRUNTIME_ROOT}")
+        set(ONNXRUNTIME_ROOT "${OPENTUNE_DEFAULT_ONNXRUNTIME_ROOT}"
+            CACHE PATH "ONNX Runtime root directory" FORCE)
+    endif()
+
 else()
-    message(FATAL_ERROR "Unsupported platform. Only Windows, macOS and iOS are supported.")
+    message(FATAL_ERROR "Unsupported platform. Only Windows, macOS, iOS and Linux are supported.")
 endif()
 set(ONNXRUNTIME_INCLUDE_DIR "${ONNXRUNTIME_ROOT}/include")
 set(ONNXRUNTIME_LIB_DIR "${ONNXRUNTIME_ROOT}/lib")
@@ -343,6 +362,20 @@ if(OPENTUNE_MACOS)
             "ONNX Runtime dylib not found at ${ONNXRUNTIME_DYLIB}. "
             "Run scripts/build-onnxruntime-macos.sh to assemble "
             "onnxruntime-osx-universal2-${OPENTUNE_ONNXRUNTIME_VERSION} under ThirdParty/.")
+    endif()
+endif()
+
+if(OPENTUNE_LINUX)
+    set(ONNXRUNTIME_SO "${ONNXRUNTIME_LIB_DIR}/libonnxruntime.so")
+    if(NOT EXISTS "${ONNXRUNTIME_SO}")
+        message(FATAL_ERROR "ONNX Runtime shared library not found at ${ONNXRUNTIME_SO}")
+    endif()
+    # At runtime the loader looks for the SONAME (libonnxruntime.so.1); copy that file
+    # (dereferenced) next to the binaries.
+    if(EXISTS "${ONNXRUNTIME_LIB_DIR}/libonnxruntime.so.1")
+        set(ONNXRUNTIME_SO_FILES "${ONNXRUNTIME_LIB_DIR}/libonnxruntime.so.1")
+    else()
+        set(ONNXRUNTIME_SO_FILES "${ONNXRUNTIME_SO}")
     endif()
 endif()
 
@@ -422,6 +455,11 @@ elseif(APPLE)
     message(STATUS "ONNX Runtime version: ${OPENTUNE_ONNXRUNTIME_VERSION} (macOS ${CMAKE_OSX_ARCHITECTURES})")
     message(STATUS "ONNX Runtime root: ${ONNXRUNTIME_ROOT}")
     message(STATUS "ONNX Runtime dylib: ${ONNXRUNTIME_DYLIB}")
+
+elseif(OPENTUNE_LINUX)
+    message(STATUS "ONNX Runtime version: ${OPENTUNE_ONNXRUNTIME_VERSION} (Linux CPU)")
+    message(STATUS "ONNX Runtime root: ${ONNXRUNTIME_ROOT}")
+    message(STATUS "ONNX Runtime shared library: ${ONNXRUNTIME_SO}")
 endif()
 
 # ==============================================================================
@@ -1308,6 +1346,8 @@ foreach(_opentune_target IN LISTS OPENTUNE_SHARED_CODE_TARGETS)
     elseif(APPLE)
         target_link_libraries(${_opentune_target} PRIVATE "${ONNXRUNTIME_DYLIB}")
         target_link_libraries(${_opentune_target} PRIVATE "-framework Accelerate")
+    elseif(OPENTUNE_LINUX)
+        target_link_libraries(${_opentune_target} PRIVATE "${ONNXRUNTIME_SO}")
     endif()
 endforeach()
 
@@ -1428,6 +1468,16 @@ elseif(APPLE)
         )
         target_sources(OpenTuneStandalone_Standalone PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/userguide/UserGuide.html")
     endif()
+elseif(OPENTUNE_LINUX)
+    foreach(_opentune_target IN LISTS OPENTUNE_SHARED_CODE_TARGETS)
+        target_compile_options(${_opentune_target} PRIVATE -Wall -Wno-unused-parameter)
+    endforeach()
+    # libonnxruntime.so is copied next to the executable (and into the VST3 bundle's
+    # architecture dir), so look it up relative to the binary only.
+    set_target_properties(OpenTuneStandalone_Standalone OpenTune_VST3 PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN"
+    )
 endif()
 
 # ==============================================================================
@@ -1586,6 +1636,22 @@ elseif(APPLE)
         COMMENT "Copying the demo project to macOS app bundle Resources..."
     )
 else()
+    if(OPENTUNE_LINUX)
+        add_custom_command(TARGET OpenTuneStandalone_Standalone POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${ONNXRUNTIME_SO_FILES}
+                "$<TARGET_FILE_DIR:OpenTuneStandalone_Standalone>/"
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_FILE_DIR:OpenTuneStandalone_Standalone>/models"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${HIFIGAN_MODEL_COMMUNITY}"
+                "$<TARGET_FILE_DIR:OpenTuneStandalone_Standalone>/models/hifigan.onnx"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${FCPE_MODEL}"
+                "$<TARGET_FILE_DIR:OpenTuneStandalone_Standalone>/models/fcpe.onnx"
+            COMMENT "Copying ONNX Runtime and AI models to Standalone..."
+        )
+    endif()
     add_custom_command(TARGET OpenTuneStandalone_Standalone POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory
             "$<TARGET_FILE_DIR:OpenTuneStandalone_Standalone>/Demo"
@@ -1791,6 +1857,24 @@ if(TARGET OpenTune_VST3)
                 "$<TARGET_BUNDLE_DIR:OpenTune_VST3>/Contents/Resources/docs/UserGuide_es.html"
             COMMENT "Copying UserGuide translations to VST3 bundle Resources..."
         )
+
+    elseif(OPENTUNE_LINUX)
+        # Linux VST3 bundle: OpenTune.vst3/Contents/x86_64-linux/OpenTune.so finds
+        # libonnxruntime.so via $ORIGIN and models via Contents/Resources/models.
+        add_custom_command(TARGET OpenTune_VST3 POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${ONNXRUNTIME_SO_FILES}
+                "$<TARGET_FILE_DIR:OpenTune_VST3>/"
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_FILE_DIR:OpenTune_VST3>/../Resources/models"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${HIFIGAN_MODEL_COMMUNITY}"
+                "$<TARGET_FILE_DIR:OpenTune_VST3>/../Resources/models/hifigan.onnx"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${FCPE_MODEL}"
+                "$<TARGET_FILE_DIR:OpenTune_VST3>/../Resources/models/fcpe.onnx"
+            COMMENT "Copying ONNX Runtime and AI models into the Linux VST3 bundle..."
+        )
     endif()
 endif()
 
@@ -1840,6 +1924,11 @@ if(OPENTUNE_BUILD_TESTS)
     target_compile_definitions(OpenTune PRIVATE OPENTUNE_LIFECYCLE_TEST_DATA_DIR=1)
     if(OPENTUNE_MACOS)
         target_compile_definitions(OpenTuneAU PRIVATE OPENTUNE_LIFECYCLE_TEST_DATA_DIR=1)
+    endif()
+    if(OPENTUNE_LINUX)
+        # Test executables that link JUCE modules directly would otherwise get JUCE's
+        # Linux defaults (WebKitGTK browser, libcurl); match the product settings.
+        add_compile_definitions(JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     endif()
 
     add_executable(OpenTuneRealtimeSnapshotTests Tests/RealtimeSnapshotTests.cpp)
