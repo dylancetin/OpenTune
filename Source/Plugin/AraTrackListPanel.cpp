@@ -129,7 +129,7 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// PinButton：单击在 不显示 ↔ 参考 之间切换；右键菜单可选 "可编辑"（phase 2 预留）。
+// PinButton：单击在 不显示 ↔ 参考 之间切换；右键菜单可选 "可编辑"（可跨轨选择并编辑其音符）。
 // ---------------------------------------------------------------------------
 class AraTrackListPanel::PinButton : public juce::Button
 {
@@ -157,7 +157,7 @@ public:
         setVisible(!row.isActive);
         setToggleState(row.pin != TrackPinState::None, juce::dontSendNotification);
         setTitle(Loc::format(LOC_RAW("Show {0} in the editor"), row.name));
-        setTooltip(LOC_RAW("Show this track's notes in the editor (right-click for more)"));
+        setTooltip(LOC_RAW("Show this track's notes in the editor (right-click: editable, to select and edit them here too)"));
         repaint();
     }
 
@@ -278,7 +278,7 @@ juce::String AraTrackListPanel::statusTextFor(const Row& row) const
                            juce::String(a.totalRegions));
     if (a.failedRegions > 0)
         return LOC_RAW("Analysis failed");
-    return row.pin == TrackPinState::Editable ? LOC_RAW("Editable (preview)") : LOC_RAW("Reference");
+    return row.pin == TrackPinState::Editable ? LOC_RAW("Editable") : LOC_RAW("Reference");
 }
 
 void AraTrackListPanel::setRows(std::vector<Row> rows)
@@ -365,7 +365,7 @@ void AraTrackListPanel::showPinMenu(int rowIndex)
     menu.addSeparator();
     menu.addItem(2, LOC_RAW("Hide in editor"), true, row.pin == TrackPinState::None);
     menu.addItem(3, LOC_RAW("Show as reference"), true, row.pin == TrackPinState::Visible);
-    menu.addItem(4, LOC_RAW("Show as editable (preview, read-only for now)"), true,
+    menu.addItem(4, LOC_RAW("Show as editable"), true,
                  row.pin == TrackPinState::Editable);
 
     juce::Component* target = rowIndex < static_cast<int>(pinButtons_.size())

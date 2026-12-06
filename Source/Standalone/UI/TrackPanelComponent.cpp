@@ -120,7 +120,8 @@ juce::String NoteEditorDisplayButton::getTooltip()
         case NoteEditorDisplayState::Visible:  stateText = LOC(kNoteEditorDisplayVisible); break;
         case NoteEditorDisplayState::Editable: stateText = LOC(kNoteEditorDisplayEditable); break;
     }
-    return LOC(kNoteEditorDisplayTooltip) + " (" + stateText + ")";
+    return LOC(kNoteEditorDisplayTooltip) + " (" + stateText + ")\n"
+         + LOC_RAW("Right-click the track for Editable: select and edit its notes together with the active track");
 }
 
 void NoteEditorDisplayButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
