@@ -141,7 +141,7 @@ juce::String NoteEditorDisplayButton::getTooltip()
         case NoteEditorDisplayState::Editable: stateText = LOC(kNoteEditorDisplayEditable); break;
     }
     auto tip = LOC(kNoteEditorDisplayTooltip) + " (" + stateText + ")\n"
-             + LOC_RAW("Right-click the track for Editable: select and edit its notes together with the active track");
+             + LOC_RAW("Click to cycle: hidden, shown (reference), editable (select and edit its notes together with the active track)");
     if (sharesActiveContent_)
         tip << "\n" << sharedContentWarningText();
     return tip;
@@ -152,8 +152,10 @@ void NoteEditorDisplayButton::paintButton(juce::Graphics& g, bool shouldDrawButt
     auto bounds = getLocalBounds().toFloat().reduced(1.0f);
     const bool on = state_ != NoteEditorDisplayState::Hidden;
 
+    const bool editable = state_ == NoteEditorDisplayState::Editable;
     if (shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown || on) {
-        const float alpha = shouldDrawButtonAsDown ? 0.28f : (on ? 0.16f : 0.10f);
+        // Editable reads as a solid chip; shown is a faint one; hidden has none.
+        const float alpha = shouldDrawButtonAsDown ? 0.28f : (editable ? 0.34f : (on ? 0.14f : 0.10f));
         g.setColour((on ? accent_ : UIColors::textPrimary).withAlpha(alpha));
         g.fillRoundedRectangle(bounds, 3.0f);
     }
@@ -180,11 +182,25 @@ void NoteEditorDisplayButton::paintButton(juce::Graphics& g, bool shouldDrawButt
     if (state_ == NoteEditorDisplayState::Hidden) {
         // 斜线：隐藏
         g.drawLine(c.x - halfW, c.y + halfH * 1.4f, c.x + halfW, c.y - halfH * 1.4f, 1.3f);
-    } else if (state_ == NoteEditorDisplayState::Editable) {
-        // 右下角小铅笔：可编辑
-        const float bx = bounds.getRight() - 3.0f;
-        const float by = bounds.getBottom() - 3.0f;
-        g.drawLine(bx - 6.0f, by, bx, by - 6.0f, 2.0f);
+    } else if (editable) {
+        // Editable: a pencil badge in the bottom-right corner (body, tip and a dark outline so it
+        // stays legible over the eye and the chip).
+        const float bx = bounds.getRight() - 1.5f;
+        const float by = bounds.getBottom() - 1.5f;
+        juce::Path pencil;
+        pencil.startNewSubPath(bx - 8.0f, by - 1.5f);
+        pencil.lineTo(bx - 1.5f, by - 8.0f);
+        pencil.lineTo(bx, by - 6.5f);
+        pencil.lineTo(bx - 6.5f, by);
+        pencil.closeSubPath();
+        g.setColour(UIColors::backgroundDark);
+        g.strokePath(pencil, juce::PathStrokeType(2.2f));
+        g.setColour(UIColors::textPrimary);
+        g.fillPath(pencil);
+        juce::Path tip;
+        tip.addTriangle(bx - 8.0f, by - 1.5f, bx - 6.5f, by, bx - 9.0f, by + 0.5f);
+        g.setColour(accent_.withAlpha(1.0f));
+        g.fillPath(tip);
     }
 
     if (sharesActiveContent_) {
@@ -212,7 +228,7 @@ TrackPanelComponent::TrackPanelComponent()
         track.soloButton.onClick = [this, i] { onSoloToggled(i); };
         addAndMakeVisible(track.soloButton);
 
-        // 音符编辑器显示（眼睛）：点击切换 隐藏↔显示；可编辑状态经轨道菜单设置
+        // 音符编辑器显示（眼睛）：点击循环 隐藏 → 显示 → 可编辑 → 隐藏；轨道菜单也可设置
         track.noteEditorButton.onClick = [this, i] { onNoteEditorDisplayClicked(i); };
         addAndMakeVisible(track.noteEditorButton);
 
@@ -999,9 +1015,14 @@ void TrackPanelComponent::refreshLocalizedText()
 
 void TrackPanelComponent::onNoteEditorDisplayClicked(int trackId)
 {
-    // 点击：隐藏 → 显示；显示/可编辑 → 隐藏。按钮状态由宿主回写（setTrackNoteEditorDisplay）。
-    const bool show = getTrackNoteEditorDisplay(trackId) == NoteEditorDisplayState::Hidden;
-    listeners_.call([trackId, show](Listener& l) { l.trackNoteEditorDisplayChangeRequested(trackId, show, false); });
+    // Click cycles hidden -> shown -> editable -> hidden (the track menu sets either state too).
+    // The host writes the button state back (setTrackNoteEditorDisplay).
+    const auto current = getTrackNoteEditorDisplay(trackId);
+    const bool show = current != NoteEditorDisplayState::Editable;
+    const bool editable = current == NoteEditorDisplayState::Visible;
+    listeners_.call([trackId, show, editable](Listener& l) {
+        l.trackNoteEditorDisplayChangeRequested(trackId, show, editable);
+    });
 }
 
 void TrackPanelComponent::setTrackVolume(int trackId, float volume)
