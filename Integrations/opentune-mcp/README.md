@@ -1,6 +1,6 @@
 # opentune-mcp
 
-OpenTune Standalone 的本地 MCP stdio 服务。提供 45 个工具：44 个工具对应现有 Control API 方法，`instances_list` 发现本机实例。编辑、预览、撤销、dirty 和音频处理均由 OpenTune 的共享产品命令执行。
+OpenTune Standalone 的本地 MCP stdio 服务。提供 46 个工具：45 个工具对应现有 Control API 方法，`instances_list` 发现本机实例。编辑、预览、撤销、dirty 和音频处理均由 OpenTune 的共享产品命令执行。
 
 ## 安装与启动
 

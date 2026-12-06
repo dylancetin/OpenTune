@@ -11,6 +11,9 @@ const noteOp = z.discriminatedUnion('op', [
   obj({ op: z.literal('setParams'), select, ...tuningParams, pitchDriftScale: z.number().min(-2).max(3).optional() })
     .refine(v => anyOf(v, ['retuneSpeed', 'vibratoDepth', 'vibratoRateHz', 'pitchDriftScale']), 'setParams needs at least one parameter.'),
 ]);
+const editNotesItem = obj({ contentId: opaque, expectedRevision: revision,
+  expectedKeyRevision: revision.optional(), ops: z.array(noteOp).min(1).max(32),
+}).refine(v => v.expectedKeyRevision !== undefined || !v.ops.some(op => op.op === 'snapToScale' && op.key === 'clipKey'), 'clipKey requires expectedKeyRevision.');
 export const contentTools = [
   tool('content.setKey', 'edit.v1', obj({ contentId: opaque, key, expectedKeyRevision: revision.optional() }),
     'Set content key/scale after reading current content. Returns the owner’s dirty, history and revert semantics.'),
@@ -29,6 +32,11 @@ export const contentTools = [
     expectedKeyRevision: revision.optional(), ops: z.array(noteOp).min(1).max(32), dryRun: bool,
   }).refine(v => v.expectedKeyRevision !== undefined || !v.ops.some(op => op.op === 'snapToScale' && op.key === 'clipKey'), 'clipKey requires expectedKeyRevision.'),
   'Edit target pitch, cents, scale snap or tuning parameters of existing notes. Read notes/revision first; indices refer to that revision. Ranges use content seconds. snapToScale snaps the selected notes to its key alone; give it correction parameters with a setParams op on the same selection in the same ops list. dryRun previews; commit uses the same revision.'),
+  tool('content.editNotesMulti', 'edit.v1', obj({
+    edits: z.array(editNotesItem).min(1).max(12)
+      .refine(v => new Set(v.map(e => e.contentId)).size === v.length, 'Each content appears in one edit only.'),
+    dryRun: bool,
+  }), 'Edit notes of several contents (tracks) atomically as ONE undo step. Each edit is a content.editNotes request without dryRun (contentId, expectedRevision, optional expectedKeyRevision, ops). Every revision is checked before anything changes; any conflict commits nothing. A content shared by two tracks has one contentId: give it once. dryRun previews all edits.'),
   tool('content.setPitchShift', 'edit.v1', obj({ contentId: opaque,
     pitchShift: obj({ semitones: z.number().int().min(-24).max(24), cents: z.number().int().min(-99).max(99) }),
   }), 'Set whole-content pitch shift. This API takes no expectedRevision; returns actual changes and undo state.'),

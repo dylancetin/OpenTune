@@ -36,6 +36,7 @@ constexpr MethodCapability kMethods[] = {
     {"content.setKey", "edit.v1"},
     {"content.autoTune", "edit.v1"},
     {"content.editNotes", "edit.v1"},
+    {"content.editNotesMulti", "edit.v1"},
     {"content.setPitchShift", "edit.v1"},
     {"edit.getHistory", "history.v1"},
     {"edit.undo", "history.v1"},
