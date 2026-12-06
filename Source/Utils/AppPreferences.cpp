@@ -17,6 +17,7 @@ constexpr const char* kSharedThemeKey = "shared.theme.activeTheme";
 constexpr const char* kSharedAudioEditingSchemeKey = "shared.audioEditing.scheme";
 constexpr const char* kSharedPianoRollNoteNameModeKey = "shared.pianoRoll.noteNameMode";
 constexpr const char* kSharedPianoRollShowUnvoicedFramesKey = "shared.pianoRoll.showUnvoicedFrames";
+constexpr const char* kSharedPianoRollShowReferencePitchCurvesKey = "shared.pianoRoll.showReferencePitchCurves";
 constexpr const char* kSharedPianoRollShowPianoKeyboardKey = "shared.pianoRoll.showPianoKeyboard";
 constexpr const char* kSharedPianoRollScaleAssistEnabledKey = "shared.pianoRoll.scaleAssistEnabled";
 constexpr const char* kSharedPianoRollBackgroundBrightnessKey = "shared.pianoRoll.backgroundBrightness";
@@ -413,6 +414,9 @@ AppPreferencesState loadStateFromProperties(const juce::PropertiesFile& properti
     state.shared.pianoRollVisualPreferences.showUnvoicedFrames = properties.getBoolValue(
         kSharedPianoRollShowUnvoicedFramesKey,
         state.shared.pianoRollVisualPreferences.showUnvoicedFrames);
+    state.shared.pianoRollVisualPreferences.showReferencePitchCurves = properties.getBoolValue(
+        kSharedPianoRollShowReferencePitchCurvesKey,
+        state.shared.pianoRollVisualPreferences.showReferencePitchCurves);
     const bool hasKeyboardKey = properties.containsKey(kSharedPianoRollShowPianoKeyboardKey);
     const bool hasScaleAssistKey = properties.containsKey(kSharedPianoRollScaleAssistEnabledKey);
     const int legacyMode = properties.getIntValue(kSharedPitchLaneVisualModeKey, 1);
@@ -507,6 +511,8 @@ void writeStateToProperties(juce::PropertiesFile& properties, const AppPreferenc
                         toNoteNameModeToken(state.shared.pianoRollVisualPreferences.noteNameMode));
     properties.setValue(kSharedPianoRollShowUnvoicedFramesKey,
                         state.shared.pianoRollVisualPreferences.showUnvoicedFrames);
+    properties.setValue(kSharedPianoRollShowReferencePitchCurvesKey,
+                        state.shared.pianoRollVisualPreferences.showReferencePitchCurves);
     properties.setValue(kSharedPianoRollShowPianoKeyboardKey,
                         state.shared.pianoRollVisualPreferences.showPianoKeyboard);
     properties.setValue(kSharedPianoRollScaleAssistEnabledKey,
@@ -830,6 +836,13 @@ void AppPreferences::setShowUnvoicedFrames(bool shouldShow)
 {
     const std::lock_guard<std::mutex> lock(mutex_);
     state_.shared.pianoRollVisualPreferences.showUnvoicedFrames = shouldShow;
+    saveLocked();
+}
+
+void AppPreferences::setShowReferencePitchCurves(bool shouldShow)
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    state_.shared.pianoRollVisualPreferences.showReferencePitchCurves = shouldShow;
     saveLocked();
 }
 

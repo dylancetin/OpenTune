@@ -748,6 +748,16 @@ public:
         initialiseToggleButton(showUnvoicedFramesToggle_);
         addAndMakeVisible(showUnvoicedFramesToggle_);
 
+        showReferencePitchCurvesToggle_.setButtonText(LOC(kShowReferencePitchCurves));
+        showReferencePitchCurvesToggle_.setToggleState(visualPreferences.showReferencePitchCurves,
+                                                       juce::dontSendNotification);
+        showReferencePitchCurvesToggle_.onClick = [this] {
+            appPreferences_.setShowReferencePitchCurves(showReferencePitchCurvesToggle_.getToggleState());
+            notifyChanged();
+        };
+        initialiseToggleButton(showReferencePitchCurvesToggle_);
+        addAndMakeVisible(showReferencePitchCurvesToggle_);
+
         initialiseLabel(backgroundBrightnessLabel_, LOC(kBackgroundBrightness));
         backgroundBrightnessLabel_.setComponentID("backgroundBrightness");
         addAndMakeVisible(backgroundBrightnessLabel_);
@@ -809,6 +819,9 @@ public:
 
         bounds.removeFromTop(14);
         showUnvoicedFramesToggle_.setBounds(bounds.removeFromTop(rowHeight));
+
+        bounds.removeFromTop(14);
+        showReferencePitchCurvesToggle_.setBounds(bounds.removeFromTop(rowHeight));
 
         bounds.removeFromTop(14);
         auto brightnessRow = bounds.removeFromTop(rowHeight);
@@ -890,6 +903,7 @@ private:
     juce::Label noteNameModeLabel_;
     a11y::AccessibleComboBox noteNameModeSelector_;
     a11y::AccessibleToggleButton showUnvoicedFramesToggle_;
+    a11y::AccessibleToggleButton showReferencePitchCurvesToggle_;
     juce::Label backgroundBrightnessLabel_;
     a11y::AccessibleKnob backgroundBrightnessSlider_;
     juce::Label correctedF0ColourLabel_;

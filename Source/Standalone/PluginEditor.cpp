@@ -2201,6 +2201,7 @@ void OpenTuneAudioProcessorEditor::syncSharedAppPreferences()
     pianoRoll_.setZoomSensitivity(sharedPreferences.zoomSensitivity);
     pianoRoll_.setNoteNameMode(visualPreferences.noteNameMode);
     pianoRoll_.setShowUnvoicedFrames(visualPreferences.showUnvoicedFrames);
+    pianoRoll_.setShowReferencePitchCurves(visualPreferences.showReferencePitchCurves);
     pianoRoll_.setBackgroundBrightness(visualPreferences.backgroundBrightness);
     pianoRoll_.setCorrectedF0Colour(juce::Colour(visualPreferences.correctedF0Colour));
     pianoRoll_.setOriginalF0Colour(juce::Colour(visualPreferences.originalF0Colour));
