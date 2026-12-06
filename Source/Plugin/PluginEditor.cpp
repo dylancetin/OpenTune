@@ -848,9 +848,10 @@ void OpenTuneAudioProcessorEditor::timerCallback()
             overviewSampleRates.reserve(capturePlacementSnapshots_.size());
             for (const auto& snapshot : capturePlacementSnapshots_)
                 overviewSampleRates.push_back(snapshot != nullptr ? snapshot->audioSampleRate : 0.0);
-            // 概览条只显示活动内容：Reference / Editable（ghost）placement 不进入（PitchNet withoutPinnedRegions）。
-            overviewSampleRates = AraTrackListModel::alignedWithoutGhostPlacements(sync.placements, overviewSampleRates);
-            overviewStrip_.onHeartbeatTickRegular(AraTrackListModel::withoutGhostPlacements(sync.placements),
+            // 概览条只显示活动轨道自己的内容：属于其它轨道（钉选 ghost）的 placement 不进入
+            // （PitchNet withoutPinnedRegions）；同轨非活动片段（Reference、无 trackKey）保留。
+            overviewSampleRates = AraTrackListModel::alignedWithoutOtherTrackPlacements(sync.placements, overviewSampleRates);
+            overviewStrip_.onHeartbeatTickRegular(AraTrackListModel::withoutOtherTrackPlacements(sync.placements),
                                                   sync.timelineViewStartSeconds,
                                                   sync.timelineViewEndSeconds,
                                                   pianoRoll_.timelineCamera(),
@@ -1146,6 +1147,14 @@ void OpenTuneAudioProcessorEditor::showOriginalF0Failures(std::deque<OriginalF0F
 }
 
 #if JucePlugin_Enable_ARA
+void OpenTuneAudioProcessorEditor::onHideRegionSequences(const std::vector<juce::ARARegionSequence*>&)
+{
+    // 隐藏集合由 ARAEditorView 维护（序列销毁时 SDK 自行移除），collectAraTracks 每次直接读取；
+    // 这里只触发刷新：隐藏轨道离开列表、其钉选挂起（不删除）。
+    if (auto* dc = processorRef_.getDocumentController())
+        dc->presentationChanges().sendChangeMessage();
+}
+
 void OpenTuneAudioProcessorEditor::onNewSelection(const juce::ARAViewSelection& selection)
 {
     // 宿主里的新选择优先于轨道列表选定的编辑 region。
@@ -1166,6 +1175,8 @@ void OpenTuneAudioProcessorEditor::refreshAraPresentation()
         syncSharedAppPreferences();
 
     ensureAraDocumentWatch();
+    // 持久化的钉选先于投影解析：本次刷新就显示 ghost 并请求 Read。
+    restorePersistedAraPins(collectAraTracks());
     const auto sync = syncContentProjectionToPianoRoll();
     // ARA 事件路径的活动内容切换在此置位，供下一次心跳消费（心跳路径只用返回值同拍并入）。
     if (sync.presentedIdentityChanged)
@@ -1230,11 +1241,18 @@ std::vector<OpenTuneAudioProcessorEditor::AraTrackInfo> OpenTuneAudioProcessorEd
                          return a->getOrderIndex() < b->getOrderIndex();
                      });
 
+    // 宿主隐藏的轨道：只做指针比较（SDK 在序列销毁时把它从隐藏集合移除）。
+    std::vector<juce::ARARegionSequence*> hidden;
+    if (auto* view = getARAEditorView())
+        hidden = view->getHiddenRegionSequences<juce::ARARegionSequence>();
+
     tracks.reserve(sequences.size());
     for (auto* sequence : sequences) {
         AraTrackInfo info;
         info.sequence = sequence;
         info.key = araTrackKey(sequence);
+        info.orderIndex = static_cast<int>(sequence->getOrderIndex());
+        info.hiddenByHost = std::find(hidden.begin(), hidden.end(), sequence) != hidden.end();
         if (const char* name = sequence->getName())
             info.name = juce::String::fromUTF8(name).trim();
         info.colour = araTrackColour(*sequence, info.colourSource);
@@ -1316,7 +1334,8 @@ std::vector<TimelineContentPlacement> OpenTuneAudioProcessorEditor::buildAraPlac
     auto* dc = processorRef_.getDocumentController();
     if (dc != nullptr && !trackPins_.empty()) {
         for (const auto& track : collectAraTracks()) {
-            const auto pin = trackPins_.pinOf(track.sequence);
+            // 宿主隐藏的轨道：钉选挂起，不显示 ghost。
+            const auto pin = AraTrackListModel::effectivePin(trackPins_.pinOf(track.sequence), track.hiddenByHost);
             if (pin == AraTrackListModel::TrackPinState::None || track.sequence == activeSequence)
                 continue;
             AraTrackListModel::GhostTrackInput<TimelineContentPlacement> ghost;
@@ -1336,7 +1355,65 @@ std::vector<TimelineContentPlacement> OpenTuneAudioProcessorEditor::buildAraPlac
         }
     }
 
-    return AraTrackListModel::assembleTimelinePlacements(activeTrackPlacements, activeTrackKey, ghosts);
+    auto placements = AraTrackListModel::assembleTimelinePlacements(activeTrackPlacements, activeTrackKey, ghosts);
+    presentedActiveContentKey_ = placements.empty() ? ContentKey{} : placements.front().contentKey;
+    return placements;
+}
+
+bool OpenTuneAudioProcessorEditor::araTrackSharesActiveContent(const juce::ARARegionSequence& sequence) const
+{
+    auto* dc = processorRef_.getDocumentController();
+    if (dc == nullptr || !presentedActiveContentKey_.isValid())
+        return false;
+    return AraTrackListModel::sharesContentWith(
+        dc->getPlaybackRegionProjectionsFor(sequence.getPlaybackRegions<juce::ARAPlaybackRegion>()),
+        presentedActiveContentKey_);
+}
+
+void OpenTuneAudioProcessorEditor::restorePersistedAraPins(const std::vector<AraTrackInfo>& tracks)
+{
+    const auto stored = processorRef_.getEditorViewState();
+    if (stored != lastSyncedEditorViewState_) {
+        // 宿主恢复了（另一份）处理器状态：重新解析。
+        lastSyncedEditorViewState_ = stored;
+        pendingPersistedPins_ = AraTrackListModel::decodePersistedPins(
+            std::string(static_cast<const char*>(stored.getData()), stored.getSize()));
+        persistedPinsPending_ = true;
+    }
+    // 文档恢复完成、轨道可见之后只解析一次；未匹配的记录静默丢弃（宁丢勿错）。
+    if (!persistedPinsPending_ || tracks.empty())
+        return;
+
+    std::vector<AraTrackListModel::LiveTrackDescriptor<const juce::ARARegionSequence*>> live;
+    live.reserve(tracks.size());
+    for (const auto& track : tracks)
+        live.push_back({ track.sequence, track.name.toStdString(), track.orderIndex });
+    const auto resolved = AraTrackListModel::resolvePersistedPins(pendingPersistedPins_, live);
+    for (const auto& [sequence, pin] : resolved)
+        trackPins_.setPin(sequence, pin);
+    AppLogger::log("ARA track list: restored " + juce::String(static_cast<int>(resolved.size())) + " of "
+        + juce::String(static_cast<int>(pendingPersistedPins_.size())) + " persisted pin(s)");
+    pendingPersistedPins_.clear();
+    persistedPinsPending_ = false;
+}
+
+void OpenTuneAudioProcessorEditor::storePersistedAraPins(const std::vector<AraTrackInfo>& tracks)
+{
+    // 解析之前或文档不可用（例如已销毁）时不写：不能用空集合覆盖尚未恢复的钉选。
+    if (persistedPinsPending_ || tracks.empty() || araDocumentDestroyed_)
+        return;
+    std::vector<AraTrackListModel::PersistedTrackPin> records;
+    for (const auto& track : tracks) {
+        const auto pin = trackPins_.pinOf(track.sequence);   // 隐藏而挂起的钉选同样保存
+        if (pin != AraTrackListModel::TrackPinState::None)
+            records.push_back({ track.name.toStdString(), track.orderIndex, pin });
+    }
+    const auto text = AraTrackListModel::encodePersistedPins(records);
+    juce::MemoryBlock blob(text.data(), text.size());
+    if (blob != lastSyncedEditorViewState_) {
+        processorRef_.setEditorViewState(blob);
+        lastSyncedEditorViewState_ = std::move(blob);
+    }
 }
 
 AraTrackListModel::TrackAnalysisProgress OpenTuneAudioProcessorEditor::analysisProgressFor(
@@ -1368,13 +1445,13 @@ AraTrackListModel::TrackAnalysisProgress OpenTuneAudioProcessorEditor::analysisP
 void OpenTuneAudioProcessorEditor::refreshAraTrackList()
 {
     const auto tracks = collectAraTracks();
-    const bool available = tracks.size() > 1;
 
     std::vector<const juce::ARARegionSequence*> live;
     live.reserve(tracks.size());
     for (const auto& track : tracks)
         live.push_back(track.sequence);
-    // 轨道消失或成为活动轨道：丢弃钉选（与 PitchNet 相同）。
+    // 轨道消失或成为活动轨道：丢弃钉选（与 PitchNet 相同）。被宿主隐藏的轨道仍在 live 中：
+    // 钉选挂起而不删除，重新显示后恢复。
     trackPins_.reconcile(live, presentedActiveSequence_);
 
     std::vector<AraTrackListPanel::Row> rows;
@@ -1387,15 +1464,22 @@ void OpenTuneAudioProcessorEditor::refreshAraTrackList()
         row.name = track.name;
         row.colour = track.colour;
         row.isActive = track.sequence == presentedActiveSequence_;
-        row.pin = row.isActive ? AraTrackListModel::TrackPinState::None : trackPins_.pinOf(track.sequence);
-        if (row.pin != AraTrackListModel::TrackPinState::None)
-            row.analysis = analysisProgressFor(*track.sequence);
         signature << track.key << '\t' << track.name << '\t' << track.colour.toString() << '\t'
-                  << track.colourSource << '\n';
+                  << track.colourSource << (track.hiddenByHost ? "\thidden" : "") << '\n';
         colourDiagnostic << "\n    '" << track.name << "' colour=#" << track.colour.toDisplayString(false)
-                         << " (" << track.colourSource << ")";
+                         << " (" << track.colourSource << ")" << (track.hiddenByHost ? " hidden" : "");
+        // 宿主隐藏的非活动轨道不进入列表。
+        if (!AraTrackListModel::isTrackListed(track.hiddenByHost, row.isActive))
+            continue;
+        row.pin = row.isActive ? AraTrackListModel::TrackPinState::None : trackPins_.pinOf(track.sequence);
+        if (row.pin != AraTrackListModel::TrackPinState::None) {
+            row.analysis = analysisProgressFor(*track.sequence);
+            // 与活动内容共享音频：其 placement 不作为 ghost 显示，行上解释原因。
+            row.sharesActiveContent = araTrackSharesActiveContent(*track.sequence);
+        }
         rows.push_back(std::move(row));
     }
+    const bool available = rows.size() > 1;
 
     // 每次轨道集合 / 名称 / 颜色变化记录一行：颜色来自哪里，便于发现不发送 ARA 颜色的宿主。
     if (signature != lastTrackListLogSignature_) {
@@ -1406,6 +1490,7 @@ void OpenTuneAudioProcessorEditor::refreshAraTrackList()
     }
 
     trackListPanel_.setRows(std::move(rows));
+    storePersistedAraPins(tracks);
     if (available != trackListAvailable_) {
         trackListAvailable_ = available;
         topBar_.setSidePanelsVisible(trackListAvailable_ && !trackListCollapsed_, true);
@@ -1423,7 +1508,8 @@ void OpenTuneAudioProcessorEditor::requestGhostTrackReads()
     std::vector<std::pair<juce::ARAPlaybackRegion*, ContentKey>> toRead;
     for (const auto& track : collectAraTracks()) {
         if (track.sequence == presentedActiveSequence_
-            || trackPins_.pinOf(track.sequence) == AraTrackListModel::TrackPinState::None)
+            || AraTrackListModel::effectivePin(trackPins_.pinOf(track.sequence), track.hiddenByHost)
+                   == AraTrackListModel::TrackPinState::None)
             continue;
         for (const auto& region : dc->getPlaybackRegionProjectionsFor(
                  track.sequence->getPlaybackRegions<juce::ARAPlaybackRegion>())) {
@@ -1605,9 +1691,16 @@ OpenTuneAudioProcessorEditor::resolveCurrentContentSync()
     if (sync.placements.empty())
         return sync;
 
-    sync.activeContentKey = chooseActiveCaptureContentKey(capturePlacements_,
-                                                          captureActiveDisplaySegmentId_,
-                                                          processorRef_.getPosition());
+    // 用户点击非活动片段的原地激活优先于按播放头的选择（播放头移动后失效）。
+    const double hostPosition = processorRef_.getPosition();
+    sync.activeContentKey = captureActivation_.resolve(capturePlacements_, hostPosition);
+    if (!sync.activeContentKey.isValid())
+        sync.activeContentKey = chooseActiveCaptureContentKey(capturePlacements_,
+                                                              captureActiveDisplaySegmentId_,
+                                                              hostPosition);
+    // 非活动片段：非 Active 角色（略暗、对工具惰性、保留波形），点击即原地激活
+    // （referencePlacementActivationRequested）。
+    AraTrackListModel::assignCaptureSegmentRoles(sync.placements, sync.activeContentKey);
     for (size_t i = 0; i < sync.placements.size(); ++i) {
         if (sync.placements[i].contentKey == sync.activeContentKey) {
             sync.activePlacementIdentity = PianoRollPlacementIdentity{

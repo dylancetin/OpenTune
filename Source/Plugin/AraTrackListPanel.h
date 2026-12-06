@@ -41,11 +41,15 @@ public:
         bool isActive{false};
         TrackPinState pin{TrackPinState::None};
         AraTrackListModel::TrackAnalysisProgress analysis;
+        // 钉选轨道与活动内容共享音频（同一 ContentKey）：这些 region 不作为 ghost 显示，
+        // 对活动内容的编辑同时作用于它。行上显示提示标记与 tooltip。
+        bool sharesActiveContent{false};
 
         bool operator==(const Row& other) const noexcept
         {
             return key == other.key && name == other.name && colour == other.colour
                 && isActive == other.isActive && pin == other.pin
+                && sharesActiveContent == other.sharesActiveContent
                 && analysis.totalRegions == other.analysis.totalRegions
                 && analysis.readyRegions == other.analysis.readyRegions
                 && analysis.pendingRegions == other.analysis.pendingRegions
@@ -88,6 +92,7 @@ private:
     void updateRowComponents();
     void showPinMenu(int rowIndex);
     juce::String statusTextFor(const Row& row) const;
+    static juce::String tooltipFor(const Row& row);
     juce::Rectangle<int> contentBounds() const;
 
     std::vector<Row> rows_;

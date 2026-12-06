@@ -16,6 +16,9 @@ struct Vst3ProcessorOuterState
     int sourceVersion = 0;
     int uiZoomPercent = 100;
     int trackHeight = 120;
+    /// Opaque editor view state owned by the plugin editor (e.g. pinned ARA tracks).
+    /// Optional: empty means "not written" and is how every older payload decodes.
+    juce::MemoryBlock editorViewState;
     juce::MemoryBlock captureTail;
 };
 
@@ -27,7 +30,14 @@ struct Vst3ProcessorOuterState
  *   [i32 version = 11]
  *   [i32 uiZoomPercent]
  *   [i32 trackHeight]
+ *   [i32 magic 'OTEV'][i32 byteCount][editor view state bytes]  (optional chunk)
  *   [capture tail bytes]  (optional)
+ *
+ * The editor-view chunk is written only when non-empty, so payloads without it
+ * are byte-identical to the original v11 layout and v11 payloads written before
+ * the chunk existed decode unchanged (no version bump). The chunk is recognised
+ * by its magic; a capture tail always starts with 'CAPz', so the two cannot be
+ * confused. A recognised chunk with an impossible byte count rejects the payload.
  *
  * v11 no longer embeds the Standalone arrangement. decode() also accepts the
  * released v10/v9 layouts and skips their arrangement section in a bounded way
@@ -43,6 +53,10 @@ public:
     /// Released v9/v10 payloads always wrote this fixed track count; the codec
     /// must not depend on the application's current MaxTracks.
     static constexpr int kLegacyTrackCount = 12;
+    /// 'OTEV' tag of the optional editor-view chunk inside a v11 payload.
+    static constexpr int kEditorViewChunkMagic = 0x4F544556;
+    /// Upper bound for the editor-view chunk; larger chunks are dropped on encode.
+    static constexpr int kMaxEditorViewStateBytes = 1 << 20;
 
     static juce::MemoryBlock encode(const Vst3ProcessorOuterState& state);
     static bool decode(const void* data, int sizeInBytes, Vst3ProcessorOuterState& out);

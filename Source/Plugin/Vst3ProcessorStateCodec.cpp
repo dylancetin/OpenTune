@@ -93,6 +93,12 @@ juce::MemoryBlock Vst3ProcessorStateCodec::encode(const Vst3ProcessorOuterState&
     output.writeInt(kCurrentVersion);
     output.writeInt(state.uiZoomPercent);
     output.writeInt(state.trackHeight);
+    const auto viewStateBytes = state.editorViewState.getSize();
+    if (viewStateBytes > 0 && viewStateBytes <= static_cast<size_t>(kMaxEditorViewStateBytes)) {
+        output.writeInt(kEditorViewChunkMagic);
+        output.writeInt(static_cast<int>(viewStateBytes));
+        output.write(state.editorViewState.getData(), viewStateBytes);
+    }
     if (state.captureTail.getSize() > 0)
         output.write(state.captureTail.getData(), state.captureTail.getSize());
     output.flush();
@@ -119,6 +125,22 @@ bool Vst3ProcessorStateCodec::decode(const void* data, int sizeInBytes, Vst3Proc
     if (version == kCurrentVersion) {
         if (!readInt(input, decoded.uiZoomPercent) || !readInt(input, decoded.trackHeight))
             return false;
+        // Optional editor-view chunk: peek its magic, otherwise the rest is the capture tail.
+        if (hasBytes(input, 8)) {
+            const auto chunkStart = input.getPosition();
+            if (input.readInt() == kEditorViewChunkMagic) {
+                int byteCount = 0;
+                if (!readInt(input, byteCount) || byteCount < 0 || byteCount > kMaxEditorViewStateBytes
+                    || !hasBytes(input, byteCount))
+                    return false;
+                if (byteCount > 0) {
+                    decoded.editorViewState.setSize(static_cast<size_t>(byteCount));
+                    input.read(decoded.editorViewState.getData(), byteCount);
+                }
+            } else {
+                input.setPosition(chunkStart);
+            }
+        }
     } else if (version == kLegacyVersion10 || version == kLegacyVersion9) {
         if (version == kLegacyVersion10) {
             if (!readInt(input, decoded.uiZoomPercent))
