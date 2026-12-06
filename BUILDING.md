@@ -306,6 +306,25 @@ cmake --build --preset macos-universal2-ara-release
 
 PKG 双击安装到 `/Applications`，并将 VST3、AU 分别安装到系统级 `/Library/Audio/Plug-Ins/VST3/` 和 `/Library/Audio/Plug-Ins/Components/`；DMG 内含 Standalone、VST3、AU 和中英文安装命令，命令脚本将插件放入当前用户的 VST3 与 Components 目录。PKG 欢迎页展示 `Installer/NOTICE.md` 中的防诈与许可声明。
 
+## Linux（x86_64，实验性）
+
+Linux 构建在 podman 容器（Ubuntu 24.04，GCC 13）内进行，宿主机只需 podman、git、curl 与 python3。
+详见 [scripts/linux/README.md](scripts/linux/README.md)。
+
+```bash
+podman build -t localhost/opentune-linux-build:latest -f scripts/linux/Containerfile scripts/linux
+scripts/linux/fetch-deps.sh .                 # JUCE（打补丁）、ARA SDK、SoundTouch、ONNX Runtime 1.24.4 CPU、模型
+scripts/linux/build.sh . --tests              # Standalone + VST3 + 测试，输出到 build-linux/
+scripts/linux/test.sh .                       # 在 xvfb-run 下运行 ctest
+scripts/linux/package.sh . OpenTune-linux-x86_64.tar.gz
+```
+
+- ONNX Runtime：官方 `Microsoft.ML.OnnxRuntime` 1.24.4 NuGet 包中的 linux-x64 原生库，放在
+  `ThirdParty/onnxruntime-linux-x64-1.24.4/{include,lib}`（或传入 `-DONNXRUNTIME_ROOT=`）。仅 CPU 推理。
+- 产物：`build-linux/OpenTuneStandalone_artefacts/<config>/Standalone/OpenTune`，旁边是 `libonnxruntime.so.1`
+  与 `models/`；`build-linux/OpenTune_artefacts/<config>/VST3/OpenTune.vst3`（已编入 ARA，但未在 Linux ARA 宿主上测试）。
+- 打包后的程序需要 glibc >= 2.38 与 GCC 13 的 libstdc++（Ubuntu 24.04+、Debian 13+、Fedora 39+）。
+
 ## 构建产物
 
 | 格式 | Windows | macOS |

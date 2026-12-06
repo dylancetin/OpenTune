@@ -306,6 +306,26 @@ Packaging commands:
 
 The PKG installs the app in `/Applications` and the VST3 and AU in the system-wide `/Library/Audio/Plug-Ins/VST3/` and `/Library/Audio/Plug-Ins/Components/` directories. The DMG contains the Standalone, VST3, AU, and bilingual install commands, which place both plug-ins in the current user's VST3 and Components directories. The PKG welcome page uses the anti-fraud and license notice from `Installer/NOTICE.md`.
 
+## Linux (x86_64, experimental)
+
+Linux builds run in a podman container (Ubuntu 24.04, GCC 13); the host needs only podman, git, curl
+and python3. See [scripts/linux/README.md](scripts/linux/README.md) for details.
+
+```bash
+podman build -t localhost/opentune-linux-build:latest -f scripts/linux/Containerfile scripts/linux
+scripts/linux/fetch-deps.sh .                 # JUCE (patched), ARA SDK, SoundTouch, ONNX Runtime 1.24.4 CPU, models
+scripts/linux/build.sh . --tests              # Standalone + VST3 + tests into build-linux/
+scripts/linux/test.sh .                       # ctest under xvfb-run
+scripts/linux/package.sh . OpenTune-linux-x86_64.tar.gz
+```
+
+- ONNX Runtime: the linux-x64 natives of the official `Microsoft.ML.OnnxRuntime` 1.24.4 NuGet package,
+  under `ThirdParty/onnxruntime-linux-x64-1.24.4/{include,lib}` (or pass `-DONNXRUNTIME_ROOT=`). Inference is CPU only.
+- Artifacts: `build-linux/OpenTuneStandalone_artefacts/<config>/Standalone/OpenTune` with `libonnxruntime.so.1`
+  and `models/` next to it; `build-linux/OpenTune_artefacts/<config>/VST3/OpenTune.vst3` (ARA is compiled in, but
+  no Linux ARA host has been tested).
+- The packaged binary needs glibc >= 2.38 and the GCC 13 libstdc++ (Ubuntu 24.04+, Debian 13+, Fedora 39+).
+
 ## Build Artifacts
 
 | Format | Windows | macOS |
