@@ -44,7 +44,7 @@ std::string controlUndoId(const std::string& instanceShort, std::uint64_t entryI
 bool controlUndoIdHasShape(const std::string& text)
 {
     std::uint64_t entryId = 0;
-    return text.size() > 12 && text[0] == 'u' && text[1] == ':' && isLowerHex(text, 2) && text[10] == ':'
+    return text.size() >= 12 && text[0] == 'u' && text[1] == ':' && isLowerHex(text, 2) && text[10] == ':'
            && parseEntryId(text, 11, entryId);
 }
 
