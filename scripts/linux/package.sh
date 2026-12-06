@@ -29,7 +29,7 @@ cp -rL "${APPDIR}/models" "${D}/"
 [ -d "${VST3}" ] && cp -rL "${VST3}" "${D}/"
 for f in LICENSE NOTICE.txt NOTICE.zh-CN.txt STATEMENTS.txt; do cp "${SRC}/${f}" "${D}/"; done
 cp -r "${SRC}/LICENSES" "${D}/LICENSES"
-ORT_DIR="$(sed -n 's/^ONNXRUNTIME_ROOT:PATH=//p' "${BUILD}/CMakeCache.txt")"
+ORT_DIR="$(sed -n 's/^ONNXRUNTIME_ROOT:[A-Z]*=//p' "${BUILD}/CMakeCache.txt")"
 cp "${ORT_DIR}/LICENSE" "${D}/LICENSES/onnxruntime.LICENSE.txt"
 [ -f "${ORT_DIR}/ThirdPartyNotices.txt" ] && cp "${ORT_DIR}/ThirdPartyNotices.txt" "${D}/LICENSES/onnxruntime.ThirdPartyNotices.txt"
 # Strip debug info from the shipped binaries (the build keeps -g1).
