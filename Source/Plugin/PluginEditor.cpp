@@ -1527,6 +1527,8 @@ void OpenTuneAudioProcessorEditor::setAraTrackPin(const juce::String& trackKey,
             if (state != AraTrackListModel::TrackPinState::None)
                 a11y::announce(pianoRoll_, Loc::format(LOC_RAW("Showing {0} in the editor"), track.name));
             refreshAraPresentation();
+            // Visible ↔ Editable 只改角色、不改投影：显式重绘。
+            pianoRoll_.requestContentRedraw();
         }
         return;
     }
