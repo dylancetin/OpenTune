@@ -148,16 +148,173 @@ void testOverviewFilter()
         { placement(1, 0.0), placement(2, 4.0) }, "A",
         { ghost("B", TrackPinState::Visible, { placement(10, 0.0) }),
           ghost("C", TrackPinState::Editable, { placement(20, 0.0) }) });
-    const auto overview = withoutGhostPlacements(out);
-    check(overview.size() == 1 && overview[0].contentKey == key(1), "overview keeps only the Active placement");
+    const auto overview = withoutOtherTrackPlacements(out);
+    check(overview.size() == 2 && overview[0].contentKey == key(1) && overview[1].contentKey == key(2),
+          "overview keeps the active track (incl. its inactive Reference regions), drops pinned tracks");
 
     const std::vector<double> rates{ 44100.0, 48000.0, 96000.0, 22050.0 };
-    const auto aligned = alignedWithoutGhostPlacements(out, rates);
-    check(aligned.size() == 1 && aligned[0] == 44100.0, "aligned values follow the placement filter");
+    const auto aligned = alignedWithoutOtherTrackPlacements(out, rates);
+    check(aligned.size() == 2 && aligned[0] == 44100.0 && aligned[1] == 48000.0,
+          "aligned values follow the placement filter");
 
-    // Capture placements default to Active and pass through unchanged.
-    std::vector<FakePlacement> capture{ placement(100, 0.0), placement(101, 3.0) };
-    check(withoutGhostPlacements(capture).size() == 2, "default-role placements are not filtered");
+    // Capture placements carry no track key: inactive segments stay in the overview.
+    std::vector<FakePlacement> capture{ placement(100, 0.0), placement(101, 3.0), placement(102, 6.0) };
+    assignCaptureSegmentRoles(capture, key(101));
+    check(withoutOtherTrackPlacements(capture).size() == 3, "capture segments are never filtered");
+    check(alignedWithoutOtherTrackPlacements(capture, std::vector<int>{ 1, 2, 3 }).size() == 3,
+          "capture aligned values are never filtered");
+}
+
+void testCaptureSegmentRoles()
+{
+    std::vector<FakePlacement> capture{ placement(100, 0.0), placement(101, 3.0), placement(102, 6.0) };
+    assignCaptureSegmentRoles(capture, key(101));
+    check(capture[0].role == Role::Editable && capture[1].role == Role::Active
+              && capture[2].role == Role::Editable,
+          "only the playhead-chosen segment is Active; others get the inactive (non-Active) role");
+    check(capture[0].trackKey.empty() && capture[2].trackKey.empty(), "capture segments keep an empty track key");
+
+    assignCaptureSegmentRoles(capture, key(100));
+    check(capture[0].role == Role::Active && capture[1].role == Role::Editable,
+          "roles follow the active segment");
+
+    assignCaptureSegmentRoles(capture, ContentKey{});
+    check(capture[0].role == Role::Editable && capture[1].role == Role::Editable
+              && capture[2].role == Role::Editable,
+          "no active segment: every segment is inactive (click to activate)");
+}
+
+void testCaptureActivationOverride()
+{
+    const std::vector<FakePlacement> capture{ placement(100, 0.0), placement(101, 3.0) };
+    CaptureActivationOverride activation;
+    check(!activation.resolve(capture, 1.0).isValid(), "no override by default");
+
+    activation.activate(key(101), 1.0);
+    check(activation.resolve(capture, 1.0) == key(101), "override wins while the playhead stays put");
+    check(activation.resolve(capture, 1.0 + 0.01) == key(101), "small host jitter is tolerated");
+    check(activation.resolve(capture, 1.5) == ContentKey{}, "playhead moved: override expires");
+    check(!activation.isActive() && !activation.resolve(capture, 1.0).isValid(), "and stays expired");
+
+    activation.activate(key(999), 1.0);
+    check(!activation.resolve(capture, 1.0).isValid() && !activation.isActive(),
+          "override for a segment that disappeared expires");
+}
+
+void testSharesContentWith()
+{
+    const std::vector<FakePlacement> track{ placement(1, 0.0), placement(5, 3.0) };
+    check(sharesContentWith(track, key(1)), "a placement with the active key shares content");
+    check(!sharesContentWith(track, key(2)), "different keys do not");
+    check(!sharesContentWith(track, ContentKey{}), "no active content: nothing shared");
+    check(!sharesContentWith(std::vector<FakePlacement>{}, key(1)), "empty track shares nothing");
+}
+
+void testHiddenTracks()
+{
+    check(isTrackListed(false, false) && isTrackListed(true, true), "visible and active tracks are listed");
+    check(!isTrackListed(true, false), "a host-hidden inactive track is omitted");
+    check(effectivePin(TrackPinState::Editable, true) == TrackPinState::None, "hidden track: pin suspended");
+    check(effectivePin(TrackPinState::Editable, false) == TrackPinState::Editable, "visible track: pin applies");
+
+    // Suspension never deletes the stored pin: reconcile against all live tracks (hidden included).
+    int a = 0, b = 0;
+    using Id = const void*;
+    TrackPinSet<Id> pins;
+    pins.setPin(&b, TrackPinState::Visible);
+    check(!pins.reconcile({ &a, &b }, &a), "hidden-but-live track keeps its pin");
+    check(pins.pinOf(&b) == TrackPinState::Visible, "pin restored when the host shows the track again");
+}
+
+void testPinPersistenceRoundTrip()
+{
+    check(encodePersistedPins({}).empty(), "no pins: nothing written");
+    const std::vector<PersistedTrackPin> pins{
+        { "Lead", 0, TrackPinState::Visible },
+        { "Back\\ing\tvox\nline\r", 2, TrackPinState::Editable },
+        { "", 5, TrackPinState::Visible },
+        { "\xE4\xB8\xAD\xE6\x96\x87", -1, TrackPinState::Visible },
+        { "Unpinned", 3, TrackPinState::None },
+    };
+    const auto blob = encodePersistedPins(pins);
+    const auto decoded = decodePersistedPins(blob);
+    check(decoded.size() == 4, "None entries are not persisted");
+    check(decoded.size() == 4 && decoded[0] == pins[0] && decoded[1] == pins[1] && decoded[2] == pins[2]
+              && decoded[3] == pins[3],
+          "names with escapes, empty names, UTF-8 and order indices round-trip");
+}
+
+void testPinPersistenceRejectsGarbage()
+{
+    check(decodePersistedPins("").empty(), "empty blob");
+    check(decodePersistedPins("OTPINS 2\n1\t0\tLead\n").empty(), "unknown version is ignored");
+    check(decodePersistedPins("garbage\x01\x02").empty(), "random bytes are ignored");
+    const auto partial = decodePersistedPins(
+        "OTPINS 1\n"
+        "1\t0\tLead\n"        // ok
+        "0\t1\tNone\n"        // None state
+        "7\t1\tBadState\n"    // unknown state
+        "1\tx\tBadOrder\n"    // bad order index
+        "1\t2\n"              // missing name field
+        "1\t3\tBad\\qEscape\n" // bad escape
+        "1\t4\tTrailing\\\n"  // dangling escape
+        "2\t99999999999\tHuge\n" // overflow
+        "2\t4\tKeys\n");      // ok
+    check(partial.size() == 2 && partial[0].name == "Lead" && partial[1].name == "Keys"
+              && partial[1].pin == TrackPinState::Editable,
+          "malformed lines are skipped, valid ones kept");
+}
+
+void testPinResolution()
+{
+    using Live = LiveTrackDescriptor<int>;
+    // Exact (name, order) match.
+    {
+        const auto r = resolvePersistedPins<int>({ { "Lead", 1, TrackPinState::Visible } },
+                                                 { Live{ 10, "Drums", 0 }, Live{ 11, "Lead", 1 } });
+        check(r.size() == 1 && r[0].first == 11 && r[0].second == TrackPinState::Visible, "exact match");
+    }
+    // Order drifted (host inserted a track), unique name: resolved by name.
+    {
+        const auto r = resolvePersistedPins<int>({ { "Lead", 1, TrackPinState::Editable } },
+                                                 { Live{ 10, "Drums", 0 }, Live{ 12, "New", 1 }, Live{ 11, "Lead", 2 } });
+        check(r.size() == 1 && r[0].first == 11 && r[0].second == TrackPinState::Editable, "name-only match");
+    }
+    // Ambiguous names: two live "Vox" tracks, saved order matches neither -> dropped, never guessed.
+    {
+        const auto r = resolvePersistedPins<int>({ { "Vox", 7, TrackPinState::Visible } },
+                                                 { Live{ 1, "Vox", 0 }, Live{ 2, "Vox", 1 } });
+        check(r.empty(), "ambiguous live names are not guessed");
+    }
+    // Duplicate names with matching orders resolve exactly.
+    {
+        const auto r = resolvePersistedPins<int>({ { "Vox", 1, TrackPinState::Visible } },
+                                                 { Live{ 1, "Vox", 0 }, Live{ 2, "Vox", 1 } });
+        check(r.size() == 1 && r[0].first == 2, "duplicate names disambiguated by order index");
+    }
+    // Two saved entries with the same name and only one live candidate: no guess.
+    {
+        const auto r = resolvePersistedPins<int>({ { "Vox", 4, TrackPinState::Visible }, { "Vox", 5, TrackPinState::Editable } },
+                                                 { Live{ 1, "Vox", 0 } });
+        check(r.empty(), "ambiguous saved names are not guessed");
+    }
+    // Renamed / deleted track: dropped silently. Empty names only match exactly.
+    {
+        const auto r = resolvePersistedPins<int>({ { "Gone", 0, TrackPinState::Visible },
+                                                   { "", 3, TrackPinState::Visible },
+                                                   { "", 1, TrackPinState::Editable } },
+                                                 { Live{ 1, "Other", 0 }, Live{ 2, "", 1 }, Live{ 3, "", 2 } });
+        check(r.size() == 1 && r[0].first == 2 && r[0].second == TrackPinState::Editable,
+              "unresolved pins dropped; unnamed tracks need an exact order match");
+    }
+    // A live track is claimed at most once.
+    {
+        const auto r = resolvePersistedPins<int>({ { "Lead", 0, TrackPinState::Visible }, { "Lead", 0, TrackPinState::Editable } },
+                                                 { Live{ 1, "Lead", 0 } });
+        check(r.size() == 1 && r[0].second == TrackPinState::Visible, "first record wins, no double claim");
+    }
+    check(resolvePersistedPins<int>({}, { Live{ 1, "Lead", 0 } }).empty(), "no records");
+    check(resolvePersistedPins<int>({ { "Lead", 0, TrackPinState::Visible } }, {}).empty(), "no live tracks");
 }
 
 void testPinSetBookkeeping()
@@ -233,6 +390,13 @@ int main()
     testActiveTrackGhostIgnoredAndInvalidSkipped();
     testNoActiveContentGivesEmpty();
     testOverviewFilter();
+    testCaptureSegmentRoles();
+    testCaptureActivationOverride();
+    testSharesContentWith();
+    testHiddenTracks();
+    testPinPersistenceRoundTrip();
+    testPinPersistenceRejectsGarbage();
+    testPinResolution();
     testPinSetBookkeeping();
     testPinClickCycle();
     testRevisionTracker();

@@ -247,12 +247,117 @@ void testRejections()
     }
 }
 
+juce::MemoryBlock makeViewState(const char* text)
+{
+    return juce::MemoryBlock(text, std::strlen(text));
+}
+
+void testV11EditorViewStateRoundTrip()
+{
+    // With and without a capture tail.
+    for (const bool withTail : { false, true }) {
+        Vst3ProcessorOuterState state;
+        state.uiZoomPercent = 110;
+        state.trackHeight = 150;
+        state.editorViewState = makeViewState("OTPINS 1\n1\t0\tLead\n");
+        if (withTail)
+            state.captureTail = makeTail(5);
+
+        const auto encoded = Vst3ProcessorStateCodec::encode(state);
+        check(encoded.getSize() == 16 + 8 + state.editorViewState.getSize() + state.captureTail.getSize(),
+              "v11 editor view chunk size");
+
+        Vst3ProcessorOuterState decoded;
+        check(Vst3ProcessorStateCodec::decode(encoded.getData(), static_cast<int>(encoded.getSize()), decoded),
+              "v11 with editor view state decodes");
+        check(decoded.sourceVersion == 11, "editor view state needs no version bump");
+        check(decoded.uiZoomPercent == 110 && decoded.trackHeight == 150, "settings survive the chunk");
+        check(blocksEqual(decoded.editorViewState, state.editorViewState), "editor view state roundtrip");
+        check(blocksEqual(decoded.captureTail, state.captureTail),
+              withTail ? "capture tail after the chunk roundtrips" : "no tail stays empty");
+    }
+}
+
+void testV11WithoutEditorViewStateIsUnchanged()
+{
+    // A v11 payload written before the chunk existed (header + CAPz tail) still decodes,
+    // with an empty editor view state and the whole tail intact.
+    juce::MemoryBlock payload;
+    {
+        juce::MemoryOutputStream output(payload, false);
+        output.writeInt(kOtstMagic);
+        output.writeInt(11);
+        output.writeInt(100);
+        output.writeInt(120);
+        const auto tail = makeTail(3);
+        output.write(tail.getData(), tail.getSize());
+        output.flush();
+    }
+    Vst3ProcessorOuterState decoded;
+    check(Vst3ProcessorStateCodec::decode(payload.getData(), static_cast<int>(payload.getSize()), decoded),
+          "old v11 payload decodes");
+    check(decoded.editorViewState.getSize() == 0, "old v11 payload has no editor view state");
+    check(blocksEqual(decoded.captureTail, makeTail(3)), "old v11 tail is intact");
+
+    // Encoding an empty editor view state writes the original layout byte for byte.
+    Vst3ProcessorOuterState state;
+    state.uiZoomPercent = 100;
+    state.trackHeight = 120;
+    state.captureTail = makeTail(3);
+    check(blocksEqual(Vst3ProcessorStateCodec::encode(state), payload),
+          "empty editor view state keeps the original v11 bytes");
+
+    // Legacy payloads never carry the chunk.
+    const auto legacy = makeLegacyPayload(10, 100, 120, makeTail(8), 1);
+    check(Vst3ProcessorStateCodec::decode(legacy.getData(), static_cast<int>(legacy.getSize()), decoded)
+              && decoded.editorViewState.getSize() == 0,
+          "legacy payload has no editor view state");
+}
+
+void testV11EditorViewChunkRejections()
+{
+    const auto makeChunked = [](int byteCount, int actualBytes) {
+        juce::MemoryBlock payload;
+        juce::MemoryOutputStream output(payload, false);
+        output.writeInt(kOtstMagic);
+        output.writeInt(11);
+        output.writeInt(100);
+        output.writeInt(120);
+        output.writeInt(Vst3ProcessorStateCodec::kEditorViewChunkMagic);
+        output.writeInt(byteCount);
+        for (int i = 0; i < actualBytes; ++i)
+            output.writeByte('x');
+        output.flush();
+        return payload;
+    };
+    Vst3ProcessorOuterState decoded;
+    const auto truncated = makeChunked(64, 10);
+    check(!Vst3ProcessorStateCodec::decode(truncated.getData(), static_cast<int>(truncated.getSize()), decoded),
+          "chunk longer than the payload is rejected");
+    const auto negative = makeChunked(-1, 0);
+    check(!Vst3ProcessorStateCodec::decode(negative.getData(), static_cast<int>(negative.getSize()), decoded),
+          "negative chunk size is rejected");
+    const auto empty = makeChunked(0, 0);
+    check(Vst3ProcessorStateCodec::decode(empty.getData(), static_cast<int>(empty.getSize()), decoded)
+              && decoded.editorViewState.getSize() == 0 && decoded.captureTail.getSize() == 0,
+          "zero-length chunk decodes as empty");
+
+    // Oversized state is not written (never produces an undecodable payload).
+    Vst3ProcessorOuterState huge;
+    huge.editorViewState.setSize(static_cast<size_t>(Vst3ProcessorStateCodec::kMaxEditorViewStateBytes) + 1, true);
+    const auto encoded = Vst3ProcessorStateCodec::encode(huge);
+    check(encoded.getSize() == 16, "oversized editor view state is dropped on encode");
+}
+
 } // namespace
 
 int main()
 {
     testV11RoundTrip();
     testV11RoundTripWithTail();
+    testV11EditorViewStateRoundTrip();
+    testV11WithoutEditorViewStateIsUnchanged();
+    testV11EditorViewChunkRejections();
     testLegacyV10Skip();
     testLegacyV9Skip();
     testLegacyWithoutTail();

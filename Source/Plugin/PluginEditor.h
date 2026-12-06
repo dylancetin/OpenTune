@@ -186,6 +186,7 @@ private:
     void readScopeAudio();
 #if JucePlugin_Enable_ARA
     void onNewSelection(const juce::ARAViewSelection&) override;
+    void onHideRegionSequences(const std::vector<juce::ARARegionSequence*>& regionSequences) override;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void refreshAraPresentation();
     void syncOriginalF0Overlay();
@@ -199,6 +200,9 @@ private:
         juce::String name;
         juce::Colour colour;
         const char* colourSource{"none"};
+        int orderIndex{0};
+        // 宿主在其 UI 中隐藏了该轨道（ARAEditorView::getHiddenRegionSequences）。
+        bool hiddenByHost{false};
     };
     /** 文档中存活的 region sequence，按宿主顺序；文档不可用时为空。 */
     std::vector<AraTrackInfo> collectAraTracks() const;
@@ -218,6 +222,11 @@ private:
     void activateAraTrackByKey(const juce::String& trackKey);
     void setAraTrackPin(const juce::String& trackKey, AraTrackListModel::TrackPinState state);
     AraTrackListModel::TrackAnalysisProgress analysisProgressFor(const juce::ARARegionSequence& sequence) const;
+    bool araTrackSharesActiveContent(const juce::ARARegionSequence& sequence) const;
+    /** 钉选持久化：处理器中的编辑器视图状态有变化时解码，轨道可用后按名称+顺序号解析一次。 */
+    void restorePersistedAraPins(const std::vector<AraTrackInfo>& tracks);
+    /** 把当前钉选（含被宿主隐藏而挂起的）写回处理器；解析完成之前不写。 */
+    void storePersistedAraPins(const std::vector<AraTrackInfo>& tracks);
 #endif
     void syncPresentedContentRevisions(ContentKey key, const EditableContentSnapshot* snapshot);
     void showOriginalF0Failures(std::deque<OriginalF0FailureEvent> events);
@@ -290,6 +299,8 @@ private:
     uint64_t captureActiveDisplaySegmentId_{0};
     double captureTimelineViewEndSeconds_{0.0};
     bool hasCaptureSession_{false};
+    // 点击非活动捕获片段的原地激活（播放头移动后失效）。
+    AraTrackListModel::CaptureActivationOverride captureActivation_;
     // 显示模式偏好 owner 代际：哨兵值让首拍读一次当前偏好。
     std::uint32_t lastSeenDisplayModeGeneration_{~0u};
     // Revisions last presented for the active content.
@@ -320,6 +331,12 @@ private:
     juce::ARAPlaybackRegion* editedRegionOverride_{nullptr};
     // 本次呈现的活动轨道（只做比较，不解引用）。
     const juce::ARARegionSequence* presentedActiveSequence_{nullptr};
+    // 本次呈现的被编辑内容（共享内容提示用）。
+    ContentKey presentedActiveContentKey_;
+    // 持久化钉选：待解析的记录、是否仍待解析，以及与处理器最后同步的字节。
+    std::vector<AraTrackListModel::PersistedTrackPin> pendingPersistedPins_;
+    bool persistedPinsPending_{false};
+    juce::MemoryBlock lastSyncedEditorViewState_;
     // 已为 ghost 轨道请求过 Read 的内容：每个 key 每会话只自动请求一次，失败不重试。
     std::set<ContentKey> ghostReadRequestedKeys_;
     AraTrackListModel::ContentRevisionTracker ghostRevisionTracker_;

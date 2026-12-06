@@ -153,6 +153,48 @@ void testRowsIntentsAndPaint()
     render(panel, "ara-track-list-collapsed.png");
 }
 
+void testSharedContentIndication()
+{
+    AraTrackListPanel panel;
+    panel.setSize(AraTrackListPanel::kExpandedWidth, 300);
+    auto rows = sampleRows();
+    panel.setRows(rows);
+    const auto buttons = buttonsOf(panel);
+    check(buttons.size() == 9, "shared test: one row and pin button per track");
+    if (buttons.size() != 9)
+        return;
+    auto* sharedRow = dynamic_cast<juce::SettableTooltipClient*>(buttons[5]);
+    const juce::String warning = "Shares audio with the active track - edits apply to both";
+    check(sharedRow != nullptr && !sharedRow->getTooltip().contains(warning), "no warning by default");
+    const auto plain = render(panel, "ara-track-list-plain.png");
+
+    rows[2].sharesActiveContent = true;   // pinned (Editable) track sharing the edited modification
+    panel.setRows(rows);
+    check(buttonsOf(panel) == buttons, "flag change updates rows in place");
+    check(sharedRow != nullptr && sharedRow->getTooltip().contains(warning)
+              && sharedRow->getTooltip().contains("Click to edit this track"),
+          "shared row tooltip explains why its regions are not shown as ghosts");
+    check(buttons[5]->getDescription().contains(warning), "screen readers get the warning too");
+    check(!dynamic_cast<juce::SettableTooltipClient*>(buttons[3])->getTooltip().contains(warning),
+          "other rows stay unchanged");
+
+    // The marker paints on the status line of the shared row only.
+    const auto marked = render(panel, "ara-track-list-shared.png");
+    const auto rowBounds = buttons[5]->getBounds();
+    int changed = 0;
+    for (int y = rowBounds.getY(); y < rowBounds.getBottom(); ++y)
+        for (int x = rowBounds.getX(); x < rowBounds.getRight(); ++x)
+            if (plain.getPixelAt(x, y) != marked.getPixelAt(x, y))
+                ++changed;
+    check(changed > 10, "shared row paints a marker");
+    int changedElsewhere = 0;
+    for (int y = 0; y < plain.getHeight(); ++y)
+        for (int x = 0; x < plain.getWidth(); ++x)
+            if (!rowBounds.contains(x, y) && plain.getPixelAt(x, y) != marked.getPixelAt(x, y))
+                ++changedElsewhere;
+    check(changedElsewhere == 0, "nothing else repaints differently");
+}
+
 void testFewerRowsRebuilds()
 {
     AraTrackListPanel panel;
@@ -176,6 +218,7 @@ int main()
     LocalizationManager::ScopedLanguageBinding languageBinding(language);
     testRowsIntentsAndPaint();
     testFewerRowsRebuilds();
+    testSharedContentIndication();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d ARA track list panel checks failed\n", failures);

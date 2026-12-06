@@ -610,6 +610,9 @@ private:
     // observes via relaxed load. Persisted in OTST v11 / OTSS v3.
     std::atomic<int> uiZoomPercent_{100};
     int trackHeight_{120};
+    // 不透明的插件编辑器视图状态（get/setStateInformation 可能在非消息线程，故加锁）。
+    mutable std::mutex editorViewStateMutex_;
+    juce::MemoryBlock editorViewState_;
 
     // 由宿主生命周期入口（prepareToPlay / createEditor / didBindToARA）调用，
     // 绝不从 processBlock 调用；并发由 call_once 协调。
@@ -779,6 +782,10 @@ public:
 
     /** 读取 placement 记住的镜头；无记录返回 nullopt。 */
     std::optional<PianoRollViewportPrimitive> readPianoRollViewport(const PianoRollPlacementIdentity& placement) const;
+
+    /** 插件编辑器视图状态（格式归编辑器所有，处理器不解析）；随 OTST v11 可选块持久化。 */
+    void setEditorViewState(juce::MemoryBlock state);
+    juce::MemoryBlock getEditorViewState() const;
 
     // ⚡️ vocal-time-stretch §3.6 — TimeGrid accessors per content
     bool ensureTimeToolAnchorSeed(ContentKey key);

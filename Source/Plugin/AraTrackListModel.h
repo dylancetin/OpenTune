@@ -21,6 +21,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -182,32 +183,136 @@ std::vector<Placement> assembleTimelinePlacements(const std::vector<Placement>& 
     return out;
 }
 
-/** 概览条只显示活动轨道的内容：去掉 Reference / Editable placement。 */
+namespace detail {
+
 template <typename Placement>
-std::vector<Placement> withoutGhostPlacements(const std::vector<Placement>& placements)
+bool isEmptyTrackKey(const Placement& placement)
+{
+    return placement.trackKey == decltype(placement.trackKey){};
+}
+
+template <typename Placement>
+const Placement* findActivePlacement(const std::vector<Placement>& placements)
 {
     using Role = decltype(Placement::role);
+    for (const auto& placement : placements)
+        if (placement.role == Role::Active)
+            return &placement;
+    return nullptr;
+}
+
+/** 是否属于另一条轨道（钉选的 ghost）：trackKey 非空且不同于活动 placement 的 trackKey。 */
+template <typename Placement>
+bool belongsToOtherTrack(const Placement& placement, const Placement* active)
+{
+    using Role = decltype(Placement::role);
+    if (placement.role == Role::Active || isEmptyTrackKey(placement))
+        return false;
+    return active == nullptr || placement.trackKey != active->trackKey;
+}
+
+} // namespace detail
+
+/**
+ * 概览条只显示活动轨道自己的内容：去掉属于其它轨道（钉选 ghost）的 placement。
+ * 判据是 "trackKey 非空且不同于活动 placement 的 trackKey"，与角色无关——
+ * 同轨的非活动 region（ARA 同轨 Reference）与捕获模式的非活动片段（无 trackKey）都保留。
+ */
+template <typename Placement>
+std::vector<Placement> withoutOtherTrackPlacements(const std::vector<Placement>& placements)
+{
+    const auto* active = detail::findActivePlacement(placements);
     std::vector<Placement> out;
     out.reserve(placements.size());
     for (const auto& placement : placements)
-        if (placement.role == Role::Active)
+        if (!detail::belongsToOtherTrack(placement, active))
             out.push_back(placement);
     return out;
 }
 
-/** 与 out 的 placement 一一对应的过滤（例如概览条采样率数组）。 */
+/** 与 withoutOtherTrackPlacements 一一对应的过滤（例如概览条采样率数组）。 */
 template <typename Placement, typename Value>
-std::vector<Value> alignedWithoutGhostPlacements(const std::vector<Placement>& placements,
-                                                 const std::vector<Value>& values)
+std::vector<Value> alignedWithoutOtherTrackPlacements(const std::vector<Placement>& placements,
+                                                      const std::vector<Value>& values)
 {
-    using Role = decltype(Placement::role);
+    const auto* active = detail::findActivePlacement(placements);
     std::vector<Value> out;
     out.reserve(values.size());
     for (std::size_t i = 0; i < placements.size() && i < values.size(); ++i)
-        if (placements[i].role == Role::Active)
+        if (!detail::belongsToOtherTrack(placements[i], active))
             out.push_back(values[i]);
     return out;
 }
+
+/**
+ * 某轨道的 placements 中是否有与活动内容同 ContentKey 的（共享音频：standalone share 复制、
+ * ARA 多个 region 共用同一 audio modification）。这些 placement 不作为 ghost 显示
+ * （活动 key 绝不同时是 ghost），UI 用它解释原因："编辑会同时作用于两者"。
+ */
+template <typename Placement>
+bool sharesContentWith(const std::vector<Placement>& trackPlacements, const ContentKey& activeKey)
+{
+    if (!activeKey.isValid())
+        return false;
+    return std::any_of(trackPlacements.begin(), trackPlacements.end(),
+                       [&](const Placement& p) { return p.contentKey == activeKey; });
+}
+
+// ---------------------------------------------------------------------------
+// 捕获模式（非 ARA VST3）：单轨多片段。活动片段按播放头选择；其余片段是同轨的
+// 非活动内容，给 Editable 角色：卷帘按略暗的非活动外观绘制、对编辑工具惰性，
+// 点击即原地激活。不用 Reference：Reference 不注册波形源，而卷帘与概览条共用
+// 波形 mipmap 缓存，非活动片段会在概览条与卷帘里失去波形。片段不带 trackKey，
+// 因此仍留在概览条里。
+// ---------------------------------------------------------------------------
+
+/** 活动 key 的 placement 为 Active，其余为 Editable（activeKey 无效时全部 Editable）。 */
+template <typename Placement>
+void assignCaptureSegmentRoles(std::vector<Placement>& placements, const ContentKey& activeKey)
+{
+    using Role = decltype(Placement::role);
+    for (auto& placement : placements)
+        placement.role = activeKey.isValid() && placement.contentKey == activeKey ? Role::Active
+                                                                                  : Role::Editable;
+}
+
+/**
+ * 用户点击非活动捕获片段后的 "原地激活"：在播放头不动期间覆盖按播放头的选择。
+ * 播放头移动超过容差（开始播放、宿主定位）或片段消失时自动失效，恢复按播放头选择。
+ */
+class CaptureActivationOverride
+{
+public:
+    static constexpr double kPlayheadToleranceSeconds = 0.05;
+
+    void activate(const ContentKey& key, double playheadSeconds) noexcept
+    {
+        key_ = key;
+        anchorSeconds_ = playheadSeconds;
+    }
+
+    void clear() noexcept { key_ = {}; }
+    bool isActive() const noexcept { return key_.isValid(); }
+
+    /** 仍然有效时返回被激活的 key，否则清除并返回无效 key。 */
+    template <typename Placement>
+    ContentKey resolve(const std::vector<Placement>& placements, double playheadSeconds) noexcept
+    {
+        if (!key_.isValid())
+            return {};
+        const bool present = std::any_of(placements.begin(), placements.end(),
+                                         [&](const Placement& p) { return p.contentKey == key_; });
+        if (!present || !(std::abs(playheadSeconds - anchorSeconds_) <= kPlayheadToleranceSeconds)) {
+            key_ = {};
+            return {};
+        }
+        return key_;
+    }
+
+private:
+    ContentKey key_;
+    double anchorSeconds_{0.0};
+};
 
 struct ContentRevisions
 {
@@ -296,5 +401,235 @@ struct TrackAnalysisProgress
 
     bool isAnalysing() const noexcept { return pendingRegions > 0; }
 };
+
+// ---------------------------------------------------------------------------
+// 宿主隐藏的轨道（ARAEditorView::getHiddenRegionSequences）
+// ---------------------------------------------------------------------------
+
+/** 隐藏轨道不进入列表；活动轨道总是列出（正在编辑的内容不能从列表消失）。 */
+constexpr bool isTrackListed(bool hiddenByHost, bool isActiveTrack) noexcept
+{
+    return isActiveTrack || !hiddenByHost;
+}
+
+/** 生效的钉选：隐藏轨道的钉选被挂起（保留在 TrackPinSet 中，不显示 ghost、不自动 Read）。 */
+constexpr TrackPinState effectivePin(TrackPinState stored, bool hiddenByHost) noexcept
+{
+    return hiddenByHost ? TrackPinState::None : stored;
+}
+
+// ---------------------------------------------------------------------------
+// 钉选持久化（VST3 processor state 中的不透明编辑器视图状态）
+//
+// ARA2 region sequence 没有持久 ID：按（轨道名、宿主顺序号）启发式记录与恢复。
+// 恢复规则保守——宁可丢弃也不钉错：
+//  1. 名称与顺序号都相同的存活轨道；
+//  2. 否则，名称非空、且该名称在存活轨道与未匹配记录中各恰好出现一次；
+//  3. 其余记录静默丢弃。每条存活轨道至多匹配一条记录。
+// 文本格式（UTF-8）：首行 "OTPINS 1"，之后每行 "<pin>\t<orderIndex>\t<name>"，
+// 名称中的 '\\'、'\t'、'\n'、'\r' 转义。未知版本整体忽略，坏行逐行跳过。
+// ---------------------------------------------------------------------------
+
+struct PersistedTrackPin
+{
+    std::string name;   // UTF-8
+    int orderIndex{0};
+    TrackPinState pin{TrackPinState::Visible};
+
+    friend bool operator==(const PersistedTrackPin& a, const PersistedTrackPin& b) noexcept
+    {
+        return a.name == b.name && a.orderIndex == b.orderIndex && a.pin == b.pin;
+    }
+};
+
+namespace detail {
+
+inline constexpr const char* kPinBlobHeader = "OTPINS 1";
+inline constexpr std::size_t kMaxPersistedPins = 1024;
+
+inline std::string escapePinName(const std::string& name)
+{
+    std::string out;
+    out.reserve(name.size());
+    for (const char c : name) {
+        switch (c) {
+            case '\\': out += "\\\\"; break;
+            case '\t': out += "\\t"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            default: out += c; break;
+        }
+    }
+    return out;
+}
+
+inline bool unescapePinName(const std::string& escaped, std::string& out)
+{
+    out.clear();
+    out.reserve(escaped.size());
+    for (std::size_t i = 0; i < escaped.size(); ++i) {
+        const char c = escaped[i];
+        if (c != '\\') {
+            out += c;
+            continue;
+        }
+        if (++i >= escaped.size())
+            return false;
+        switch (escaped[i]) {
+            case '\\': out += '\\'; break;
+            case 't': out += '\t'; break;
+            case 'n': out += '\n'; break;
+            case 'r': out += '\r'; break;
+            default: return false;
+        }
+    }
+    return true;
+}
+
+inline bool parseInt(const std::string& text, int& value)
+{
+    if (text.empty() || text.size() > 11)
+        return false;
+    std::size_t i = 0;
+    bool negative = false;
+    if (text[0] == '-') {
+        negative = true;
+        i = 1;
+        if (text.size() == 1)
+            return false;
+    }
+    long long result = 0;
+    for (; i < text.size(); ++i) {
+        if (text[i] < '0' || text[i] > '9')
+            return false;
+        result = result * 10 + (text[i] - '0');
+    }
+    if (negative)
+        result = -result;
+    if (result < std::numeric_limits<int>::min() || result > std::numeric_limits<int>::max())
+        return false;
+    value = static_cast<int>(result);
+    return true;
+}
+
+} // namespace detail
+
+/** 编码钉选记录；None 状态的记录不写入。没有记录时返回空串（不写字段）。 */
+inline std::string encodePersistedPins(const std::vector<PersistedTrackPin>& pins)
+{
+    std::string out;
+    std::size_t written = 0;
+    for (const auto& pin : pins) {
+        if (pin.pin == TrackPinState::None || written >= detail::kMaxPersistedPins)
+            continue;
+        if (out.empty())
+            out = std::string(detail::kPinBlobHeader) + "\n";
+        out += std::to_string(static_cast<int>(pin.pin));
+        out += '\t';
+        out += std::to_string(pin.orderIndex);
+        out += '\t';
+        out += detail::escapePinName(pin.name);
+        out += '\n';
+        ++written;
+    }
+    return out;
+}
+
+/** 解码；格式头不符返回空。坏行（字段缺失、非法状态、坏转义）逐行跳过，从不抛出。 */
+inline std::vector<PersistedTrackPin> decodePersistedPins(const std::string& blob)
+{
+    std::vector<PersistedTrackPin> pins;
+    std::size_t lineStart = 0;
+    bool headerSeen = false;
+    while (lineStart < blob.size() && pins.size() < detail::kMaxPersistedPins) {
+        auto lineEnd = blob.find('\n', lineStart);
+        if (lineEnd == std::string::npos)
+            lineEnd = blob.size();
+        const std::string line = blob.substr(lineStart, lineEnd - lineStart);
+        lineStart = lineEnd + 1;
+
+        if (!headerSeen) {
+            if (line != detail::kPinBlobHeader)
+                return {};
+            headerSeen = true;
+            continue;
+        }
+
+        const auto tab1 = line.find('\t');
+        const auto tab2 = tab1 == std::string::npos ? std::string::npos : line.find('\t', tab1 + 1);
+        if (tab2 == std::string::npos)
+            continue;
+        int state = 0;
+        PersistedTrackPin pin;
+        if (!detail::parseInt(line.substr(0, tab1), state)
+            || !detail::parseInt(line.substr(tab1 + 1, tab2 - tab1 - 1), pin.orderIndex)
+            || !detail::unescapePinName(line.substr(tab2 + 1), pin.name))
+            continue;
+        if (state != static_cast<int>(TrackPinState::Visible) && state != static_cast<int>(TrackPinState::Editable))
+            continue;
+        pin.pin = static_cast<TrackPinState>(state);
+        pins.push_back(std::move(pin));
+    }
+    return pins;
+}
+
+template <typename TrackId>
+struct LiveTrackDescriptor
+{
+    TrackId id{};
+    std::string name;   // UTF-8
+    int orderIndex{0};
+};
+
+/** 按上面的保守规则把记录解析到存活轨道；未解析的记录静默丢弃。输出按存活轨道顺序。 */
+template <typename TrackId>
+std::vector<std::pair<TrackId, TrackPinState>> resolvePersistedPins(
+    const std::vector<PersistedTrackPin>& saved,
+    const std::vector<LiveTrackDescriptor<TrackId>>& live)
+{
+    std::vector<int> savedForLive(live.size(), -1);
+    std::vector<bool> savedUsed(saved.size(), false);
+
+    // 1. 名称 + 顺序号完全一致
+    for (std::size_t s = 0; s < saved.size(); ++s) {
+        for (std::size_t l = 0; l < live.size(); ++l) {
+            if (savedForLive[l] < 0 && live[l].name == saved[s].name
+                && live[l].orderIndex == saved[s].orderIndex) {
+                savedForLive[l] = static_cast<int>(s);
+                savedUsed[s] = true;
+                break;
+            }
+        }
+    }
+
+    // 2. 仅名称：名称非空且两侧各唯一（宿主插入/删除轨道导致顺序号漂移）
+    for (std::size_t s = 0; s < saved.size(); ++s) {
+        if (savedUsed[s] || saved[s].name.empty())
+            continue;
+        int savedWithName = 0;
+        for (std::size_t o = 0; o < saved.size(); ++o)
+            if (!savedUsed[o] && saved[o].name == saved[s].name)
+                ++savedWithName;
+        int candidate = -1;
+        int liveWithName = 0;
+        for (std::size_t l = 0; l < live.size(); ++l) {
+            if (live[l].name != saved[s].name)
+                continue;
+            ++liveWithName;
+            if (savedForLive[l] < 0)
+                candidate = static_cast<int>(l);
+        }
+        if (savedWithName == 1 && liveWithName == 1 && candidate >= 0) {
+            savedForLive[static_cast<std::size_t>(candidate)] = static_cast<int>(s);
+            savedUsed[s] = true;
+        }
+    }
+
+    std::vector<std::pair<TrackId, TrackPinState>> resolved;
+    for (std::size_t l = 0; l < live.size(); ++l)
+        if (savedForLive[l] >= 0)
+            resolved.emplace_back(live[l].id, saved[static_cast<std::size_t>(savedForLive[l])].pin);
+    return resolved;
+}
 
 } // namespace OpenTune::AraTrackListModel

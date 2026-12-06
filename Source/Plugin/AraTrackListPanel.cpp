@@ -21,6 +21,11 @@ juce::String fallbackTrackName(int index)
     return Loc::format(LOC_RAW("Track {0}"), juce::String(index + 1));
 }
 
+juce::String sharedContentWarningText()
+{
+    return LOC_RAW("Shares audio with the active track - edits apply to both");
+}
+
 juce::Path makePinGlyph(juce::Rectangle<float> area)
 {
     // 图钉：帽 + 锥形身 + 针，整体右倾。
@@ -56,8 +61,8 @@ public:
         row_ = row;
         status_ = status;
         setTitle(row.name);
-        setDescription(status);
-        setTooltip(row.isActive ? juce::String() : LOC_RAW("Click to edit this track"));
+        setDescription(row.sharesActiveContent ? status + ". " + sharedContentWarningText() : status);
+        setTooltip(AraTrackListPanel::tooltipFor(row));
         // 活动行不可点击（已经在编辑），但仍绘制。
         setEnabled(!row.isActive);
         repaint();
@@ -105,6 +110,14 @@ public:
         g.setColour(row_.isActive ? colour.brighter(0.35f)
                                   : (shown ? UIColors::textPrimary : UIColors::textSecondary));
         g.drawFittedText(row_.name, nameArea, juce::Justification::centredLeft, 1, 0.85f);
+
+        if (hasStatus && row_.sharesActiveContent) {
+            // 共享音频提示：状态行前的琥珀色小圆点（详细说明在 tooltip / 无障碍描述里）。
+            const auto marker = textArea.removeFromLeft(10).toFloat().withSizeKeepingCentre(6.0f, 6.0f);
+            g.setColour(UIColors::statusProcessing);
+            g.fillEllipse(marker);
+            textArea.removeFromLeft(2);
+        }
 
         if (hasStatus) {
             g.setFont(UIColors::getUIFontExact(11.0f));
@@ -279,6 +292,16 @@ juce::String AraTrackListPanel::statusTextFor(const Row& row) const
     if (a.failedRegions > 0)
         return LOC_RAW("Analysis failed");
     return row.pin == TrackPinState::Editable ? LOC_RAW("Editable (preview)") : LOC_RAW("Reference");
+}
+
+juce::String AraTrackListPanel::tooltipFor(const Row& row)
+{
+    if (row.isActive)
+        return {};
+    juce::String tip = LOC_RAW("Click to edit this track");
+    if (row.sharesActiveContent)
+        tip << "\n" << sharedContentWarningText();
+    return tip;
 }
 
 void AraTrackListPanel::setRows(std::vector<Row> rows)

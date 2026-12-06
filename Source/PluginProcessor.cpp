@@ -2848,6 +2848,7 @@ void OpenTuneAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     Vst3ProcessorOuterState outerState;
     outerState.uiZoomPercent = getUiZoomPercent();
     outerState.trackHeight = trackHeight_;
+    outerState.editorViewState = getEditorViewState();
 
     // Append unbound-plugin capture data at end of stream. ARA-bound instances keep
     // their edit state in the ARA document/session archive instead.
@@ -2954,6 +2955,7 @@ bool OpenTuneAudioProcessor::restoreStatePayload(const void* data, int sizeInByt
     }
     setUiZoomPercent(outerState.uiZoomPercent);
     trackHeight_ = outerState.trackHeight;
+    setEditorViewState(std::move(outerState.editorViewState));
 
     // Unbound-plugin Capture persistence is a separate owner transaction.
     if (hasCaptureTail && !discardCaptureTail) {
@@ -6797,6 +6799,18 @@ ContentKey OpenTuneAudioProcessor::cloneContent(ContentKey sourceContentKey,
 // ============================================================================
 // Plugin piano roll session memory (message thread only, no locks)
 // ============================================================================
+
+void OpenTuneAudioProcessor::setEditorViewState(juce::MemoryBlock state)
+{
+    const std::lock_guard<std::mutex> lock(editorViewStateMutex_);
+    editorViewState_ = std::move(state);
+}
+
+juce::MemoryBlock OpenTuneAudioProcessor::getEditorViewState() const
+{
+    const std::lock_guard<std::mutex> lock(editorViewStateMutex_);
+    return editorViewState_;
+}
 
 void OpenTuneAudioProcessor::rememberPianoRollViewport(
     PianoRollPlacementIdentity placement, PianoRollViewportPrimitive viewport)
