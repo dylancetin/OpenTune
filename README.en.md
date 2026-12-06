@@ -45,6 +45,17 @@ Open source and free: Permanently free, community-driven, continuously iterating
 
 </div>
 
+## 🎚 Multitrack Note Editing
+
+Edit a lead and its harmonies together, in one note editor (Melodyne Studio–style).
+
+- **Ghost tracks.** Click the eye button on a track card (standalone) or a row of the track list panel (VST3/ARA) to show that track's notes behind the edited track, in its colour (Preferences → "Show Pitch Curves of Other Tracks" adds their pitch curves). Click a ghost note to switch editing to its track.
+- **Editable tracks.** Click the eye again: it cycles *hidden → shown (reference) → editable* (pencil badge), or use the track's right-click menu. Notes of editable tracks are selected together with the active track's notes: click, Ctrl/Cmd-click, Shift-click, marquee, Ctrl/Cmd+A. A vertical drag, Up/Down, Delete, AUTO/SNAP and the Retune/Vibrato knobs (they read "Mixed" when values differ) then apply to every selected note as **one undo step**. Double-click an editable note to make its track active; Esc clears the selection. Draw, time, split, resize, copy/paste and the other tools act on the active track only.
+- **Harmony menu** (right-click in the note editor, or Edit → Harmony): shift by scale degree (Shift+Up/Down = one scale step), copy pitch from the reference track (unison, third, fifth, sixth or octave above/below; optional exact cents), align timing to the reference, quantize timing across tracks (grid or reference note starts). On a cross-track selection each tool acts on the selected notes of every selected track as one undo step; the reference is any shown track outside the selection.
+- **Where it works.** Standalone: everything. VST3 with ARA2: ghost tracks and pins (saved with the host project), cross-track editing with document-wide undo, pitch harmony tools; timing tools (align/quantize) are not available because ARA plays an untimed copy. VST3 Capture mode: the other segments of the same capture are shown (click to activate) but are never cross-selected.
+- **Automation.** The local Control API and MCP tools expose `track.set` `showInEditor`/`editableInEditor`, `content.editNotesMulti` (atomic multi-content note edit) and `harmony.*` (see [Integrations/opentune-mcp](Integrations/opentune-mcp/README.md)).
+- **Known limitations.** Notes have no stable IDs: if a selected track is changed elsewhere (undo, another window, the Control API), its notes leave the selection. The `harmony.shiftScaleDegree` / `copyPitchFromReference` / `alignTimingToReference` API methods act on one content per call (`harmony.quantizeTiming` takes several). While dragging across tracks the preview shows notes; curves are rebuilt on release.
+
 ## 🧠 Project Philosophy
 AI exists to help people, with a human-centered approach to provide a better creative experience.
 

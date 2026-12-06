@@ -123,7 +123,7 @@ API handles、cursor、revision 和绝对秒数原样传递。`ContentSec`、`Ti
 
 每个 edit 与 `content_edit_notes` 的参数相同（没有 `dryRun`）。任一内容的修订号冲突时什么都不提交；两条轨共享的内容只有一个 contentId，只写一次。
 
-和声工具（能力 `harmony.v1`）：先用 `track_set` 把主旋律轨道设为 `showInEditor`（它成为参考轨），再对和声轨的内容调用。例如按主旋律做低三度和声，工具 `harmony_copy_pitch_from_reference`：
+和声工具（能力 `harmony.v1`）：先用 `track_set` 把主旋律轨道设为 `showInEditor`（它成为参考轨），再对和声轨的内容调用。`track_set` 的 `editableInEditor`（隐含 `showInEditor`）把轨道设为可编辑：用户可在音符编辑器里把它的音符与当前轨道一起选择和编辑（跨轨编辑）。跨轨选择是界面功能；`harmony_shift_scale_degree`、`harmony_copy_pitch_from_reference`、`harmony_align_timing_to_reference` 每次调用只作用于一个内容（多个内容请逐个调用，各占一步撤销），`harmony_quantize_timing` 与 `content_edit_notes_multi` 可一次处理多个内容（一步撤销）。例如按主旋律做低三度和声，工具 `harmony_copy_pitch_from_reference`：
 
 ```json
 {

@@ -122,6 +122,9 @@
   `track.duplicate`、`track.delete`、`prefs.set`、`audio.set`、`ui.dismiss`、`ui.setSelection`、
   `ui.setWorkspace`、`app.quit`、`harmony.shiftScaleDegree`、`harmony.copyPitchFromReference`、
   `harmony.alignTimingToReference`、`harmony.quantizeTiming`。
+  其中 `harmony.shiftScaleDegree`、`harmony.copyPitchFromReference`、`harmony.alignTimingToReference` 每次只作用于
+  一个内容；卷帘的跨轨选择调用同一组命令的多内容形式（`HarmonyCommands` 的 `*AcrossContents`，一步撤销），
+  API 暂未暴露这些形式（多内容音符编辑用 `content.editNotesMulti`，多内容量化用 `harmony.quantizeTiming`）。
 
 错误码、警告码与 `limits` 字段以 `ControlProtocol` 和各方法的参数校验为准：本文件只描述产品边界，
 不重复契约正文。
