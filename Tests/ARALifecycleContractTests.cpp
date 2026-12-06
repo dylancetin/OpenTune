@@ -2579,7 +2579,10 @@ int main(int argc, char** argv)
             return runChild(argc, argv);
 
     int result = 0;
-    for (const char* scenario : {"document", "shutdown", "zero-role"})
+    // "shutdown" finalises the process-wide render runtime (async delivery closes for good),
+    // so it must run last: off Windows, LifecycleWatchdog::run executes every scenario in this
+    // same process, and a scenario after it could no longer receive cross-thread deliveries.
+    for (const char* scenario : {"document", "zero-role", "shutdown"})
     {
         std::string scenarioName(scenario);
         char* childArgv[2] = { argv[0], scenarioName.data() };
