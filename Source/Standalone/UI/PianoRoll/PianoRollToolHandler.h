@@ -27,6 +27,7 @@
 #include "../../../Utils/EraserStrokeEdit.h"
 #include "../../../Utils/ManualCorrectionEdit.h"
 #include "../../../Utils/DrawNoteEdit.h"
+#include "NotePitchStep.h"
 #include <vector>
 #include <functional>
 #include <cstdint>
@@ -277,6 +278,11 @@ public:
 
     void setTool(ToolId tool);
     void setPitchGridMode(PitchGridMode mode) { pitchGridMode_ = mode; }
+    ToolId getTool() const noexcept { return currentTool_; }
+    // Snapping of the whole-note pitch drag and of the Up/Down keys (shared with the
+    // multi-content path so both gestures snap alike).
+    NotePitchStep::DragMode dragPitchStepMode(bool altDown) const;
+    NotePitchStep::KeyMode keyboardPitchStepMode() const;
     void mouseMove(const juce::MouseEvent& e);
     void mouseDown(const juce::MouseEvent& e);
     void mouseDrag(const juce::MouseEvent& e);
