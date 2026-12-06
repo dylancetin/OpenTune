@@ -5433,6 +5433,7 @@ void PianoRollComponent::applyViewportFromGesture(double visibleStartSeconds, do
 }
 
 void PianoRollComponent::dispatchMouseDown(const juce::MouseEvent& e) {
+    referenceActivationPress_ = false;
     if (e.mods.isMiddleButtonDown()
         && handlePointerShortcut({ KeyShortcutConfig::BindingType::MiddleMouseButton, e.mods }))
         return;
@@ -5500,7 +5501,6 @@ void PianoRollComponent::dispatchMouseDown(const juce::MouseEvent& e) {
 
     // ghost 激活：主选择类工具左键点在 ghost 音符（且不在编辑音符上）时只发激活请求，
     // 本次按压不进入工具。ghost 自身从不成为编辑内容，对其它工具完全惰性。
-    referenceActivationPress_ = false;
     if (!e.mods.isPopupMenu() && !e.mods.isCtrlDown() && !e.mods.isCommandDown()
         && (currentTool_ == ToolId::Select || currentTool_ == ToolId::Pitch)
         && e.y >= rulerHeight_ && e.x >= getTimelineContentStartX()) {
