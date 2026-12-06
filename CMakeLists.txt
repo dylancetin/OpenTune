@@ -2098,6 +2098,21 @@ if(OPENTUNE_BUILD_TESTS)
     endif()
     add_test(NAME SelectedNoteDeleteEditTests COMMAND OpenTuneSelectedNoteDeleteEditTests)
 
+    add_executable(OpenTuneMultiContentNoteEditTests
+        Tests/MultiContentNoteEditTests.cpp
+    )
+    target_include_directories(OpenTuneMultiContentNoteEditTests
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+    target_link_libraries(OpenTuneMultiContentNoteEditTests PRIVATE
+        OpenTune
+        juce::juce_audio_basics
+        juce::juce_core
+    )
+    if(MSVC)
+        target_compile_options(OpenTuneMultiContentNoteEditTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME MultiContentNoteEditTests COMMAND OpenTuneMultiContentNoteEditTests)
+
     add_executable(OpenTunePasteTopologyEditTests
         Tests/PasteTopologyEditTests.cpp
     )
