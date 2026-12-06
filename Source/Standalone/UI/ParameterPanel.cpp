@@ -1250,6 +1250,39 @@ void ParameterPanel::setVibratoRate(float value)
     vibratoRateSlider_.setValue(value, juce::dontSendNotification);
 }
 
+void ParameterPanel::setKnobMixed(juce::Slider& slider, bool mixed)
+{
+    auto& properties = slider.getProperties();
+    const bool wasMixed = properties.getWithDefault("mixedValue", false);
+    if (wasMixed == mixed)
+        return;
+    properties.set("mixedValue", mixed);
+    if (mixed) {
+        // The value box reads "Mixed" (the suffix is kept aside and restored when the values agree).
+        properties.set("mixedSuffix", slider.getTextValueSuffix());
+        slider.setTextValueSuffix({});
+        // While the knob is being turned it shows the new value it is setting on every note.
+        slider.textFromValueFunction = [knob = &slider](double value) {
+            if (!knob->isMouseButtonDown())
+                return LOC_RAW("Mixed");
+            const auto suffix = knob->getProperties().getWithDefault("mixedSuffix", juce::String()).toString();
+            return juce::String(value, knob->getNumDecimalPlacesToDisplay()) + suffix;
+        };
+    } else {
+        slider.textFromValueFunction = nullptr;
+        slider.setTextValueSuffix(properties.getWithDefault("mixedSuffix", juce::String()).toString());
+    }
+    slider.updateText();
+    slider.repaint();
+}
+
+void ParameterPanel::setMixedValues(bool retuneSpeed, bool vibratoDepth, bool vibratoRate)
+{
+    setKnobMixed(retuneSpeedSlider_, retuneSpeed);
+    setKnobMixed(vibratoDepthSlider_, vibratoDepth);
+    setKnobMixed(vibratoRateSlider_, vibratoRate);
+}
+
 void ParameterPanel::commitPendingEdits()
 {
     retuneSpeedSlider_.commitPending();

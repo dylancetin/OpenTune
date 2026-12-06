@@ -109,6 +109,9 @@ public:
     void setVibratoDepth(float value);
     void setVibratoRate(float value);
     void setPitchShiftIndicator(int semitone, int cents);
+    /** Cross-track selection whose notes differ: the knob shows "Mixed" instead of a value
+        (turning it sets every selected note). */
+    void setMixedValues(bool retuneSpeed, bool vibratoDepth, bool vibratoRate);
     void commitPendingEdits();
     void cancelPendingEdits();
 
@@ -165,6 +168,7 @@ private:
     void setupHeader(juce::Label& label, const juce::String& text);
     void setupLabel(juce::Label& label, const juce::String& text);
     void setupLargeKnob(juce::Slider& slider, double min, double max, double defaultVal, const juce::String& suffix);
+    static void setKnobMixed(juce::Slider& slider, bool mixed);
     void applyAccessibilityTitles();
 
     /** 以内容组件本地坐标排布全部控件；返回由实际布局 bottom + 底部内边距得出的内容高度。 */

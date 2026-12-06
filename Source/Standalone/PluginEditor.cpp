@@ -1855,6 +1855,10 @@ void OpenTuneAudioProcessorEditor::syncParameterPanelFromSelection(bool forceCli
     }
 
     showingSingleNoteParams_ = decision.nextShowingSelectionParameters;
+
+    // Cross-track selection: knobs whose notes disagree read "Mixed".
+    const auto mixed = pianoRoll_.getSelectionParameterMixedState();
+    parameterPanel_.setMixedValues(mixed.retuneSpeed, mixed.vibratoDepth, mixed.vibratoRate);
 }
 
 void OpenTuneAudioProcessorEditor::restoreStandaloneWindowGeometryOnce()
