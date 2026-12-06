@@ -92,6 +92,7 @@ struct FrameIndexIterator {
 
     reference operator*() const { return frame; }
     FrameIndexIterator& operator++() { ++frame; return *this; }
+    FrameIndexIterator& operator--() { --frame; return *this; }
     bool operator==(const FrameIndexIterator& rhs) const { return frame == rhs.frame; }
     bool operator!=(const FrameIndexIterator& rhs) const { return frame != rhs.frame; }
     FrameIndexIterator& operator+=(difference_type n) { frame += static_cast<int>(n); return *this; }
