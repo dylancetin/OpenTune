@@ -26,11 +26,23 @@
 
 namespace OpenTune {
 
+/**
+ * 卷帘中一个 placement 的显示角色。
+ * - Active：唯一编辑内容（editedContentKey_ 所在 placement，既有行为）。
+ * - Editable：非主 placement，phase 2 才允许选择/编辑；phase 1 绘制为略暗的
+ *   Active 样式，点击视为 ghost 点击（激活请求）。
+ * - Reference：只读 ghost，只画音符本体（淡色 + 轨道色描边），对所有工具惰性。
+ */
+enum class PlacementRole : uint8_t { Active, Editable, Reference };
+
 struct TimelineContentPlacement
 {
     ContentKey contentKey;
     ContentTimelineProjection projection;
     juce::Colour displayColour{0xFF4A90D9}; // 轨道主题色/音符主色
+    PlacementRole role{PlacementRole::Active};
+    // 不透明的所属轨道身份（standalone：轨道 id 字符串；ARA：region-sequence key）。空 = 未知。
+    juce::String trackKey;
 
     bool isValid() const noexcept
     {
@@ -88,6 +100,7 @@ public:
         NoteNameMode noteNameMode = NoteNameMode::COnly;
         bool labelsOnly = false;
         bool showUnvoicedFrames = false;
+        bool showReferencePitchCurves = false;   // ghost（Reference）placement 的细淡 F0
         bool showOriginalF0 = true;
         bool showCorrectedF0 = true;
         juce::Colour correctedF0Colour{0xFF1D6FC0};
@@ -130,6 +143,17 @@ public:
     void drawF0Curve(juce::Graphics& g, const RenderContext& ctx, PlacedContent item,
                      F0VisualCacheStore& f0CacheStore);
     void drawF0SelectionHighlight(juce::Graphics& g, const RenderContext& ctx, PlacedContent item);
+
+    /// Reference（ghost）placement：只画音符本体——去饱和低透明度填充 + 轨道色全强度描边，
+    /// 与 scheme 无关（OpenDyne 下也不画 blob）。
+    void drawReferenceNotes(juce::Graphics& g, const RenderContext& ctx, PlacedContent item);
+    /// Reference placement 的可选细淡 F0（有效 F0：修正段 + 原始 F0 回退），轨道色低透明度。
+    void drawReferenceF0Curve(juce::Graphics& g, const RenderContext& ctx, PlacedContent item);
+
+    /// ghost 音符的视觉常量（测试与渲染共用）。
+    static constexpr float kReferenceBodyAlpha = 0.35f;
+    static constexpr float kReferenceDesaturation = 0.55f;   // 饱和度乘数
+    static constexpr float kEditableBodyAlphaScale = 0.75f;  // Editable 相对 Active 的填充透明度
 
     /// [PR-Perf] WaveformQuery 探针：drawWaveform 逐像素峰值查询环耗时累计，
     /// 全量波形栅格前后由 PianoRollComponent 清零/读取结算。

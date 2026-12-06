@@ -256,6 +256,8 @@ void PianoRollRenderer::drawUnvoicedFrameBands(juce::Graphics& g,
                                                const RenderContext& ctx,
                                                PlacedContent item)
 {
+    if (item.placement.role == PlacementRole::Reference)
+        return;
     if (!ctx.showUnvoicedFrames || item.content.f0Timeline.isEmpty())
         return;
     const auto& pitchSnapshot = item.content.ownerSnapshot->pitchCurve;
@@ -354,6 +356,8 @@ void PianoRollRenderer::drawWaveform(juce::Graphics& g,
                                       PlacedContent item,
                                       const WaveformMipmap& waveform)
 {
+    if (item.placement.role == PlacementRole::Reference)
+        return;
     const double sampleRate = item.content.committedSnapshot->audioSampleRate;
     if (sampleRate <= 0.0)
         return;
@@ -809,16 +813,25 @@ static NoteDisplayStyle computeNoteDisplayStyle(
         ? item.placement.displayColour.darker(0.30f)
         : item.placement.displayColour;
     const auto& pitchSnapshot = item.content.ownerSnapshot->pitchCurve;
+    NoteDisplayStyle style { base };
     if (pitchSnapshot
         && pitchSnapshot->noteNeedsVocoder(note.startTime, note.endTime, item.content.f0Timeline))
-        return vocoderShiftedColour(base, note, *pitchSnapshot, item.content.f0Timeline);
-    return { base };
+        style = vocoderShiftedColour(base, note, *pitchSnapshot, item.content.f0Timeline);
+    // Editable（phase 1 只读的非主 placement）：Active 样式略暗
+    if (item.placement.role == PlacementRole::Editable)
+        style.bodyAlpha *= PianoRollRenderer::kEditableBodyAlphaScale;
+    return style;
 }
 
 void PianoRollRenderer::drawNotes(juce::Graphics& g,
                                   const RenderContext& ctx,
                                   PlacedContent item)
 {
+    if (item.placement.role == PlacementRole::Reference) {
+        drawReferenceNotes(g, ctx, item);
+        return;
+    }
+
     const auto& notes = *item.content.displayNotes;
     if (notes.empty()) return;
 
@@ -1092,6 +1105,106 @@ void PianoRollRenderer::drawNotes(juce::Graphics& g,
 
 }
 
+void PianoRollRenderer::drawReferenceNotes(juce::Graphics& g,
+                                           const RenderContext& ctx,
+                                           PlacedContent item)
+{
+    if (item.content.displayNotes == nullptr)
+        return;
+    const auto& notes = *item.content.displayNotes;
+    if (notes.empty()) return;
+
+    const auto visibleWindow = computeVisibleTimeWindow(ctx, item);
+    if (!visibleWindow.isValid())
+        return;
+
+    auto firstVisibleNote = std::lower_bound(
+        notes.begin(), notes.end(), visibleWindow.visibleContentStartTime,
+        [](const Note& note, double t) { return note.startTime < t; });
+    if (firstVisibleNote != notes.begin()) {
+        const auto previousVisibleNote = std::prev(firstVisibleNote);
+        if (previousVisibleNote->endTime > visibleWindow.visibleContentStartTime)
+            firstVisibleNote = previousVisibleNote;
+    }
+    const auto lastVisibleNote = std::lower_bound(
+        firstVisibleNote, notes.end(), visibleWindow.visibleContentEndTime,
+        [](const Note& note, double t) { return note.startTime < t; });
+
+    // PitchNet 式 ghost：去饱和 35% 透明度填充 + 轨道色全强度描边。
+    // 不跟随 vocoder 偏移着色、不画 EQ 标记：ghost 只表达"这里有一个音符"。
+    const auto outlineColour = item.placement.displayColour.withAlpha(1.0f);
+    const auto bodyColour = item.placement.displayColour
+        .withMultipliedSaturation(kReferenceDesaturation)
+        .withAlpha(kReferenceBodyAlpha);
+
+    for (auto noteIt = firstVisibleNote; noteIt != lastVisibleNote; ++noteIt) {
+        const auto& note = *noteIt;
+        const float adjustedPitch = note.getAdjustedPitch();
+        if (adjustedPitch <= 0.0f) continue;
+
+        const float midi = ctx.coords.freqToMidi(adjustedPitch);
+        const float y = ctx.coords.midiToY(midi) - (ctx.pixelsPerSemitone * 0.5f);
+        const float h = ctx.pixelsPerSemitone;
+
+        const int x1 = sourceTimeToScreenX(note.startTime, ctx, item);
+        const int x2 = sourceTimeToScreenX(note.endTime, ctx, item);
+        if (x2 <= visibleWindow.viewportStartX || x1 >= visibleWindow.viewportEndX)
+            continue;
+
+        const float w = std::max(1.0f, static_cast<float>(x2 - x1));
+        const auto noteBounds = juce::Rectangle<float>(static_cast<float>(x1), y, w, h);
+
+        g.setColour(bodyColour);
+        g.fillRect(noteBounds);
+        g.setColour(outlineColour);
+        g.drawRect(noteBounds, 1.0f);
+    }
+}
+
+void PianoRollRenderer::drawReferenceF0Curve(juce::Graphics& g,
+                                             const RenderContext& ctx,
+                                             PlacedContent item)
+{
+    if (item.content.f0Timeline.isEmpty())
+        return;
+    const auto& pitchSnapshot = item.content.ownerSnapshot->pitchCurve;
+    if (!pitchSnapshot || pitchSnapshot->size() == 0)
+        return;
+
+    const PianoRollTimeMap map(item.placement.projection,
+                               *item.content.committedSnapshot->timeGrid, ctx.coords);
+    const int viewportLeft = ctx.rasterBounds.isEmpty()
+        ? ctx.contentStartX : std::max(ctx.rasterBounds.getX(), ctx.contentStartX);
+    const int viewportRight = ctx.rasterBounds.isEmpty()
+        ? ctx.width : std::min(ctx.rasterBounds.getRight(), ctx.width);
+    const auto [startFrame, endFrame] = visibleFrameRange(map, item.content.f0Timeline,
+        static_cast<int>(pitchSnapshot->size()), viewportLeft, viewportRight);
+    if (endFrame <= startFrame)
+        return;
+
+    // 有效 F0（修正段 + 原始 F0 回退）连成细线；无声帧断开。
+    juce::Path path;
+    bool penDown = false;
+    item.content.ownerSnapshot->forEachEffectiveF0Span(startFrame, endFrame,
+        [&](int spanStartFrame, const float* values, int count, float gain) {
+            if (values == nullptr) { penDown = false; return; }
+            for (int i = 0; i < count; ++i) {
+                const float hz = values[i] * gain;
+                if (!(hz > 0.0f) || !std::isfinite(hz)) { penDown = false; continue; }
+                const int frame = spanStartFrame + i;
+                const float x = static_cast<float>(map.sourceToXExact(item.content.f0Timeline.timeAtFrame(frame)));
+                const float y = ctx.coords.freqToY(hz);
+                if (!penDown) { path.startNewSubPath(x, y); penDown = true; }
+                else          path.lineTo(x, y);
+            }
+        });
+    if (path.isEmpty())
+        return;
+
+    g.setColour(item.placement.displayColour.withAlpha(0.45f));
+    g.strokePath(path, juce::PathStrokeType(1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
 void PianoRollRenderer::drawSelectedNoteHighlights(juce::Graphics& g,
                                                     const RenderContext& ctx,
                                                     PlacedContent item,
@@ -1222,6 +1335,8 @@ void PianoRollRenderer::drawSelectedNoteHighlights(juce::Graphics& g,
 // ============================================================================
 void PianoRollRenderer::drawTimeGridAnchors(juce::Graphics& g, const RenderContext& ctx, PlacedContent item)
 {
+    if (item.placement.role == PlacementRole::Reference)
+        return;
     jassert(item.content.committedSnapshot->timeGrid);
 
     const int contentTop    = ctx.rulerHeight;
@@ -1429,6 +1544,11 @@ void PianoRollRenderer::drawF0Curve(juce::Graphics& g,
                                      PlacedContent item,
                                      F0VisualCacheStore& f0CacheStore)
 {
+    if (item.placement.role == PlacementRole::Reference) {
+        if (ctx.showReferencePitchCurves)
+            drawReferenceF0Curve(g, ctx, item);
+        return;
+    }
     if (item.content.f0Timeline.isEmpty())
         return;
 

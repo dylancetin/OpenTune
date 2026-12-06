@@ -119,6 +119,13 @@ public:
         virtual void timelineDisplayModeChanged(TimelineDisplayMode mode) { (void)mode; }
         virtual void parameterTargetWillChange(ParameterTargetChangePolicy policy) { (void)policy; }
         virtual void parameterTargetDidChange() {}
+        /** 点击了 Reference（或非主 Editable）placement 的音符：请求把该轨道/placement
+         *  设为活动编辑目标。卷帘自身从不因 ghost 点击切换编辑内容。 */
+        virtual void referencePlacementActivationRequested(const ContentKey& contentKey,
+                                                           const juce::String& trackKey)
+        {
+            (void)contentKey; (void)trackKey;
+        }
     };
 
     enum class ScrollMode
@@ -229,6 +236,8 @@ public:
     void setGridStyle(PianoGridStyle gridStyle);
     void setNoteNameMode(NoteNameMode noteNameMode);
     void setShowUnvoicedFrames(bool shouldShow);
+    /** ghost（Reference）placement 是否画细淡 F0，默认关。 */
+    void setShowReferencePitchCurves(bool shouldShow);
     void setBackgroundBrightness(float brightness);
     /** Non-ARA capture is writing unscanned host audio. The timeline wash is the activity cue. */
     void setTrackCaptureTint(bool active);
@@ -295,6 +304,13 @@ public:
     /** 设置单内容投影；返回投影是否有变化。 */
     bool setContentProjection(const ContentTimelineProjection& projection);
     void setTimelineContentPlacements(std::vector<TimelineContentPlacement> placements);
+    /**
+     * 派生（单内容）模式下附加的 ghost placement（role 为 Reference 或 Editable；Active
+     * 条目被丢弃）。活动 placement 仍由 setEditedContentAndProjection 派生，镜头/fit/
+     * 初始 F0 视图行为与无 ghost 时完全一致；与编辑 key 相同的条目自动去重。
+     * 显式模式（setTimelineContentPlacements）下只保存、不生效。
+     */
+    void setDerivedReferencePlacements(std::vector<TimelineContentPlacement> placements);
 
     void setPlayheadColour(juce::Colour colour) {
         playheadColour_ = colour;
@@ -614,6 +630,9 @@ private:
     }
 
     const TimelineContentPlacement* findEditedPlacement() const noexcept;
+    /** 命中 ghost 音符（role != Active 且不是编辑 placement）：自顶向下（Editable 先于
+     *  Reference，同角色逆序）返回第一个命中的 placement；未命中返回 nullptr。 */
+    const TimelineContentPlacement* findReferencePlacementNoteHit(juce::Point<int> position) const;
     double sourceTimeToTimelineTime(double sourceSeconds) const;
     int  sourceTimeToX(double sourceSeconds) const;
     double xToSourceTime(int x) const;
@@ -723,6 +742,9 @@ private:
     PianoGridStyle gridStyle_ = PianoGridStyle::PianoLanes;
     NoteNameMode noteNameMode_ = NoteNameMode::COnly;
     bool showUnvoicedFrames_ = false;
+    bool showReferencePitchCurves_ = false;
+    // ghost 激活按压：本次 mouseDown 已作为激活请求消费，后续 drag/up 不进入工具
+    bool referenceActivationPress_ = false;
     float backgroundBrightness_ = 1.0f;
     juce::Colour correctedF0Colour_{0xFF1D6FC0};
     juce::Colour originalF0Colour_{0xFFC91B1E};
@@ -745,6 +767,8 @@ private:
     double audioBufferSampleRate_ = 0.0;
 
     std::vector<TimelineContentPlacement> timelineContentPlacements_;
+    // 派生（单内容）模式下附加的非 Active placement（standalone ghost 轨道）
+    std::vector<TimelineContentPlacement> derivedReferencePlacements_;
     ContentTimelineProjection pendingSingleContentProjection_;
     bool explicitTimelineContentPlacements_ = false;
 
@@ -780,7 +804,9 @@ private:
 
     bool applyTimelineContentPlacements(std::vector<TimelineContentPlacement> placements,
                                                 bool explicitContract);
-    void deriveSingleTimelineContentPlacement();
+    /** 派生模式：附加 ghost（derivedReferencePlacements_，去重编辑 key）+ 单个 Active placement。
+     *  返回安装结果（placement 或波形源有变化）。显式模式下不动作返回 false。 */
+    bool deriveSingleTimelineContentPlacement();
 
     std::vector<Note> getEditedContentNotesCopy() const;
 

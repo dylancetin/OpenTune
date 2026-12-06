@@ -1857,7 +1857,8 @@ void PianoRollComponent::invalidateLiveNotes(const std::vector<Note>& beforeNote
 
         for (const auto& placement : timelineContentPlacements_)
         {
-            if (!placement.isValid() || placement.contentKey != editedContentKey_)
+            if (!placement.isValid() || placement.contentKey != editedContentKey_
+                || placement.role == PlacementRole::Reference)
                 continue;
             const PianoRollTimeMap map(placement.projection, *active->committedSnapshot->timeGrid, mapper);
             for (const auto& note : beforeNotes) {
@@ -1966,7 +1967,8 @@ void PianoRollComponent::drawPlayheadNoteHighlight(juce::Graphics& g, OverlayPas
     ctx.coords = makeViewMapper();
 
     for (const auto& placement : timelineContentPlacements_) {
-        if (!placement.isValid() || placement.contentKey != editedContentKey_) continue;
+        if (!placement.isValid() || placement.contentKey != editedContentKey_
+            || placement.role == PlacementRole::Reference) continue;
         // playheadTimeForPaint_ 是 timeline；Note start/end 是 source。
         // 必须按 placement 自己的 projection + committed timeGrid 逆映射后再比较。
         const PianoRollTimeMap map(placement.projection, *item.committedSnapshot->timeGrid, ctx.coords);
@@ -2233,7 +2235,8 @@ void PianoRollComponent::drawTimeGridHandles(juce::Graphics& g, OverlayPassItems
     const auto& item = placed->content;
 
     for (const auto& placement : timelineContentPlacements_) {
-        if (!placement.isValid() || placement.contentKey != editedContentKey_) continue;
+        if (!placement.isValid() || placement.contentKey != editedContentKey_
+            || placement.role == PlacementRole::Reference) continue;
         // 拖拽中的 working TimeGrid snapshot 仅应用于 Overlay 把手绘制
         const auto& grid = (interactionState_.timeTool.isDraggingHandle
                             && interactionState_.timeTool.dragWorkingSnapshot != nullptr)
@@ -2268,7 +2271,8 @@ void PianoRollComponent::drawSelectedNoteHighlights(juce::Graphics& g, OverlayPa
     const auto& item = placed->content;
 
     for (const auto& placement : timelineContentPlacements_) {
-        if (!placement.isValid() || placement.contentKey != editedContentKey_) continue;
+        if (!placement.isValid() || placement.contentKey != editedContentKey_
+            || placement.role == PlacementRole::Reference) continue;
         renderer_->drawSelectedNoteHighlights(
             g, ctx, PianoRollRenderer::PlacedContent{placement, item},
             interactionState_.noteSelection.selectedIndices);
@@ -2314,7 +2318,8 @@ void PianoRollComponent::drawF0SelectionHighlight(juce::Graphics& g, OverlayPass
     ctx.f0SelectionRanges = frameSel.ranges;
 
     for (const auto& placement : timelineContentPlacements_) {
-        if (!placement.isValid() || placement.contentKey != editedContentKey_) continue;
+        if (!placement.isValid() || placement.contentKey != editedContentKey_
+            || placement.role == PlacementRole::Reference) continue;
         renderer_->drawF0SelectionHighlight(g, ctx, PianoRollRenderer::PlacedContent{placement, item});
     }
 }
@@ -3023,6 +3028,7 @@ void PianoRollComponent::drawContent(juce::Graphics& g, const ViewportState& vie
     renderCtx.scaleType = scaleType_;
     renderCtx.noteNameMode = noteNameMode_;
     renderCtx.showUnvoicedFrames = showUnvoicedFrames_;
+    renderCtx.showReferencePitchCurves = showReferencePitchCurves_;
     renderCtx.showOriginalF0 = showOriginalF0_;
     renderCtx.showCorrectedF0 = showCorrectedF0_;
     renderCtx.correctedF0Colour = correctedF0Colour_;
@@ -3037,7 +3043,8 @@ void PianoRollComponent::drawContent(juce::Graphics& g, const ViewportState& vie
     if (layer == ContentLayer::Waveform) {
         if (!showWaveform_ || notesPrimary) return;
         for (const auto& placement : timelineContentPlacements_) {
-            if (!placement.isValid()) continue;
+            // ghost 只画音符本体：波形层不含 Reference placement
+            if (!placement.isValid() || placement.role == PlacementRole::Reference) continue;
             const auto it = items.find(placement.contentKey);
             if (it == items.end()) continue;
             const auto* mipmap = waveformMipmapCache_.get(placement.contentKey);
@@ -3050,14 +3057,17 @@ void PianoRollComponent::drawContent(juce::Graphics& g, const ViewportState& vie
         return;
     }
 
-    // Notes 层按 placements 原顺序绘制；同 key 多 placement 共享同一 item
+    // Notes 层绘制次序：Reference → Editable → Active（Active 在最上层）；
+    // 同角色内保持 placements 原顺序。同 key 多 placement 共享同一 item。
     std::vector<PianoRollRenderer::PlacedContent> placed;
     placed.reserve(timelineContentPlacements_.size());
-    for (const auto& placement : timelineContentPlacements_) {
-        if (!placement.isValid()) continue;
-        const auto it = items.find(placement.contentKey);
-        if (it == items.end()) continue;
-        placed.push_back({placement, it->second});
+    for (const auto role : { PlacementRole::Reference, PlacementRole::Editable, PlacementRole::Active }) {
+        for (const auto& placement : timelineContentPlacements_) {
+            if (!placement.isValid() || placement.role != role) continue;
+            const auto it = items.find(placement.contentKey);
+            if (it == items.end()) continue;
+            placed.push_back({placement, it->second});
+        }
     }
 
     // unvoiced bands 与 F0 curve 由 RenderContext 显示开关
@@ -3702,10 +3712,69 @@ const PianoRollComponent::TimelineContentPlacement* PianoRollComponent::findEdit
 {
     if (!editedContentKey_.isValid())
         return nullptr;
+    // 编辑 placement 优先取 Active 角色；Reference（ghost）永不成为编辑 placement，
+    // 即使其 key 与 editedContentKey_ 相同。
+    const TimelineContentPlacement* fallback = nullptr;
     for (const auto& placement : timelineContentPlacements_)
     {
-        if (placement.contentKey == editedContentKey_ && placement.projection.isValid())
+        if (placement.contentKey != editedContentKey_ || !placement.projection.isValid()
+            || placement.role == PlacementRole::Reference)
+            continue;
+        if (placement.role == PlacementRole::Active)
             return &placement;
+        if (fallback == nullptr)
+            fallback = &placement;
+    }
+    return fallback;
+}
+
+const PianoRollComponent::TimelineContentPlacement* PianoRollComponent::findReferencePlacementNoteHit(
+    juce::Point<int> position) const
+{
+    const auto viewport = getTimelineViewportBounds();
+    if (!viewport.contains(position) || position.x < getTimelineContentStartX())
+        return nullptr;
+
+    const auto* edited = findEditedPlacement();
+    const auto mapper = makeViewMapper();
+    std::unordered_map<ContentKey, std::shared_ptr<const EditableContentSnapshot>> snapshots;
+
+    // 自顶向下：绘制次序为 Reference → Editable → Active，命中取逆序
+    for (const auto role : { PlacementRole::Editable, PlacementRole::Reference }) {
+        for (auto it = timelineContentPlacements_.rbegin(); it != timelineContentPlacements_.rend(); ++it) {
+            const auto& placement = *it;
+            if (!placement.isValid() || placement.role != role || &placement == edited)
+                continue;
+
+            const int clipStartX = mapper.timeToX(placement.projection.timelineStartSeconds);
+            const int clipEndX = mapper.timeToX(placement.projection.timelineEndSeconds());
+            if (position.x < clipStartX || position.x > clipEndX)
+                continue;
+
+            auto& snap = snapshots[placement.contentKey];
+            if (snap == nullptr)
+                snap = readSnapshotFor(placement.contentKey);
+            if (snap == nullptr || snap->timeGrid == nullptr)
+                continue;
+
+            const PianoRollTimeMap map(placement.projection, *snap->timeGrid, mapper);
+            for (const auto& note : snap->notes) {
+                const float adjustedPitch = note.getAdjustedPitch();
+                if (adjustedPitch <= 0.0f)
+                    continue;
+                const int x1 = map.sourceToX(note.startTime);
+                const int x2 = map.sourceToX(note.endTime);
+                const float midi = mapper.freqToMidi(adjustedPitch);
+                const float y = mapper.midiToY(midi) - (pixelsPerSemitone_ * 0.5f);
+                const auto bounds = juce::Rectangle<int>(
+                        x1, static_cast<int>(std::floor(y)), std::max(1, x2 - x1),
+                        std::max(1, static_cast<int>(std::ceil(pixelsPerSemitone_))))
+                    .expanded(2)
+                    .translated(0, rulerHeight_);
+                if (bounds.contains(position))
+                    return &placement;
+            }
+        }
     }
     return nullptr;
 }
@@ -3764,20 +3833,36 @@ bool PianoRollComponent::applyTimelineContentPlacements(std::vector<TimelineCont
                                     [](const auto& placement) { return !placement.isValid(); }),
                      placements.end());
 
+    const auto samePlacement = [](const TimelineContentPlacement& lhs, const TimelineContentPlacement& rhs) {
+        return lhs.contentKey == rhs.contentKey
+            && lhs.displayColour == rhs.displayColour
+            && lhs.role == rhs.role
+            && lhs.trackKey == rhs.trackKey
+            && std::abs(lhs.projection.timelineStartSeconds - rhs.projection.timelineStartSeconds) <= 1.0e-9
+            && std::abs(lhs.projection.timelineDurationSeconds - rhs.projection.timelineDurationSeconds) <= 1.0e-9
+            && std::abs(lhs.projection.contentStartSeconds - rhs.projection.contentStartSeconds) <= 1.0e-9
+            && std::abs(lhs.projection.contentDurationSeconds - rhs.projection.contentDurationSeconds) <= 1.0e-9;
+    };
     const bool changed = placements.size() != timelineContentPlacements_.size()
-        || !std::equal(placements.begin(), placements.end(), timelineContentPlacements_.begin(),
-            [](const auto& lhs, const auto& rhs) {
-                return lhs.contentKey == rhs.contentKey
-                    && lhs.displayColour == rhs.displayColour
-                    && std::abs(lhs.projection.timelineStartSeconds - rhs.projection.timelineStartSeconds) <= 1.0e-9
-                    && std::abs(lhs.projection.timelineDurationSeconds - rhs.projection.timelineDurationSeconds) <= 1.0e-9
-                    && std::abs(lhs.projection.contentStartSeconds - rhs.projection.contentStartSeconds) <= 1.0e-9
-                    && std::abs(lhs.projection.contentDurationSeconds - rhs.projection.contentDurationSeconds) <= 1.0e-9;
-            });
+        || !std::equal(placements.begin(), placements.end(), timelineContentPlacements_.begin(), samePlacement);
+    // 只有 Reference（ghost）子集变化时不打断用户滚动保持：ghost 不参与镜头。
+    bool primaryChanged = changed;
+    if (changed) {
+        const auto isPrimary = [](const TimelineContentPlacement& p) { return p.role != PlacementRole::Reference; };
+        std::vector<const TimelineContentPlacement*> newPrimary, oldPrimary;
+        for (const auto& p : placements) if (isPrimary(p)) newPrimary.push_back(&p);
+        for (const auto& p : timelineContentPlacements_) if (isPrimary(p)) oldPrimary.push_back(&p);
+        primaryChanged = newPrimary.size() != oldPrimary.size()
+            || !std::equal(newPrimary.begin(), newPrimary.end(), oldPrimary.begin(),
+                           [&](const auto* a, const auto* b) { return samePlacement(*a, *b); });
+    }
 
     bool audioChanged = false;
     std::set<ContentKey> aliveContents;
     for (const auto& placement : placements) {
+        // ghost 不画波形：只为非 Reference placement 注册 mipmap 源
+        if (placement.role == PlacementRole::Reference)
+            continue;
         if (!aliveContents.insert(placement.contentKey).second)
             continue;
         if (const auto snapshot = readSnapshotFor(placement.contentKey))
@@ -3797,7 +3882,8 @@ bool PianoRollComponent::applyTimelineContentPlacements(std::vector<TimelineCont
     if (!changed)
         return audioChanged;
 
-    userScrollHold_ = false;
+    if (primaryChanged)
+        userScrollHold_ = false;
     updateScrollBars();
     return true;
 }
@@ -3814,13 +3900,21 @@ void PianoRollComponent::setTrackDisplayColour(juce::Colour colour)
     }
 }
 
-void PianoRollComponent::deriveSingleTimelineContentPlacement()
+bool PianoRollComponent::deriveSingleTimelineContentPlacement()
 {
     if (explicitTimelineContentPlacements_) {
-        return;
+        return false;
     }
 
     std::vector<TimelineContentPlacement> placements;
+    placements.reserve(derivedReferencePlacements_.size() + 1);
+    // 派生模式的附加 ghost 在前（绘制次序本就按角色），与编辑 key 相同的条目去重：
+    // 活动内容永不同时作为自身的 ghost。
+    for (const auto& reference : derivedReferencePlacements_) {
+        if (reference.contentKey == editedContentKey_ && editedContentKey_.isValid())
+            continue;
+        placements.push_back(reference);
+    }
     if (editedContentKey_.isValid() && pendingSingleContentProjection_.isValid()) {
         TimelineContentPlacement placement;
         placement.contentKey = editedContentKey_;
@@ -3829,7 +3923,19 @@ void PianoRollComponent::deriveSingleTimelineContentPlacement()
         placements.push_back(std::move(placement));
     }
 
-    applyTimelineContentPlacements(std::move(placements), false);
+    return applyTimelineContentPlacements(std::move(placements), false);
+}
+
+void PianoRollComponent::setDerivedReferencePlacements(std::vector<TimelineContentPlacement> placements)
+{
+    placements.erase(std::remove_if(placements.begin(), placements.end(),
+                                    [](const auto& p) { return !p.isValid() || p.role == PlacementRole::Active; }),
+                     placements.end());
+    derivedReferencePlacements_ = std::move(placements);
+    if (explicitTimelineContentPlacements_)
+        return;
+    if (deriveSingleTimelineContentPlacement())
+        requestContentRedraw();
 }
 
 bool PianoRollComponent::setContentProjection(const ContentTimelineProjection& projection)
@@ -4345,7 +4451,7 @@ void PianoRollComponent::requestWaveformPreheatForVisible()
 
     for (const auto& placement : timelineContentPlacements_)
     {
-        if (!placement.isValid())
+        if (!placement.isValid() || placement.role == PlacementRole::Reference)
             continue;
         const auto* mipmap = waveformMipmapCache_.get(placement.contentKey);
         if (mipmap == nullptr || !mipmap->hasSource())
@@ -4499,7 +4605,8 @@ void PianoRollComponent::onScrollVBlankCallback(double timestampSec)
         for (int placementIndex = 0;
              placementIndex < static_cast<int>(timelineContentPlacements_.size()); ++placementIndex) {
             const auto& placement = timelineContentPlacements_[static_cast<size_t>(placementIndex)];
-            if (!placement.isValid() || placement.contentKey != editedContentKey_)
+            if (!placement.isValid() || placement.contentKey != editedContentKey_
+                || placement.role == PlacementRole::Reference)
                 continue;
             const PianoRollTimeMap map(placement.projection, *item->committedSnapshot->timeGrid, makeViewMapper());
             const double sourceTime = map.timelineToSource(timelineTime);
@@ -4959,6 +5066,14 @@ void PianoRollComponent::setShowUnvoicedFrames(bool shouldShow) {
     repaint();
 }
 
+void PianoRollComponent::setShowReferencePitchCurves(bool shouldShow) {
+    if (showReferencePitchCurves_ == shouldShow) return;
+    showReferencePitchCurves_ = shouldShow;
+    contentDirty_ = true;
+
+    repaint();
+}
+
 void PianoRollComponent::setBackgroundBrightness(float brightness)
 {
     const auto clamped = juce::jlimit(0.0f, 2.0f, brightness);
@@ -5383,6 +5498,33 @@ void PianoRollComponent::dispatchMouseDown(const juce::MouseEvent& e) {
         return;
     }
 
+    // ghost 激活：主选择类工具左键点在 ghost 音符（且不在编辑音符上）时只发激活请求，
+    // 本次按压不进入工具。ghost 自身从不成为编辑内容，对其它工具完全惰性。
+    referenceActivationPress_ = false;
+    if (!e.mods.isPopupMenu() && !e.mods.isCtrlDown() && !e.mods.isCommandDown()
+        && (currentTool_ == ToolId::Select || currentTool_ == ToolId::Pitch)
+        && e.y >= rulerHeight_ && e.x >= getTimelineContentStartX()) {
+        bool onEditedNote = false;
+        if (findEditedPlacement() != nullptr) {
+            for (const auto& note : getDisplayedNotes()) {
+                if (getNoteBounds(note).contains(e.getPosition())) {
+                    onEditedNote = true;
+                    break;
+                }
+            }
+        }
+        if (!onEditedNote) {
+            if (const auto* hit = findReferencePlacementNoteHit(e.getPosition())) {
+                // 拷贝：监听方可能同步替换 placement 集合
+                const ContentKey key = hit->contentKey;
+                const juce::String trackKey = hit->trackKey;
+                referenceActivationPress_ = true;
+                listeners_.call([&](Listener& l) { l.referencePlacementActivationRequested(key, trackKey); });
+                return;
+            }
+        }
+    }
+
     toolHandler_->mouseDown(e);
 }
 
@@ -5441,6 +5583,9 @@ void PianoRollComponent::dispatchMouseDrag(const juce::MouseEvent& e) {
         return;
     }
 
+    if (referenceActivationPress_)
+        return;
+
     toolHandler_->mouseDrag(e);
     // Tool handlers invalidate either live note content or transient preview
     // feedback directly.
@@ -5465,6 +5610,12 @@ void PianoRollComponent::dispatchMouseUp(const juce::MouseEvent& e) {
             pianoKeyAudition_->noteOff(pressedPianoKey_);
         pressedPianoKey_ = -1;
         repaint();
+        return;
+    }
+
+    if (referenceActivationPress_) {
+        referenceActivationPress_ = false;
+        grabKeyboardFocus();
         return;
     }
 
