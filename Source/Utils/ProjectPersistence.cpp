@@ -837,6 +837,11 @@ juce::ValueTree ProjectPersistence::trackToValueTree(const ProjectTrackEntry& tr
     tree.setProperty("mute", track.mute ? 1 : 0, nullptr);
     tree.setProperty("solo", track.solo ? 1 : 0, nullptr);
     setColourProperty(tree, "colour", track.colour);
+    // 可选属性：仅为 true 时写出，未使用该功能的工程与旧版写出的内容完全相同
+    if (track.showInEditor || track.editableInEditor)
+        tree.setProperty("showInEditor", 1, nullptr);
+    if (track.editableInEditor)
+        tree.setProperty("editableInEditor", 1, nullptr);
 
     if (!track.placements.empty()) {
         tree.addChild(placementsToValueTree(track.placements), -1, nullptr);
@@ -854,6 +859,9 @@ ProjectTrackEntry ProjectPersistence::trackFromValueTree(const juce::ValueTree& 
     t.mute = static_cast<int>(tree.getProperty("mute", 0)) != 0;
     t.solo = static_cast<int>(tree.getProperty("solo", 0)) != 0;
     t.colour = getColourProperty(tree, "colour", juce::Colours::grey);
+    t.editableInEditor = static_cast<int>(tree.getProperty("editableInEditor", 0)) != 0;
+    // editable 隐含 visible
+    t.showInEditor = t.editableInEditor || static_cast<int>(tree.getProperty("showInEditor", 0)) != 0;
 
     auto placementsTree = tree.getChildWithName("Placements");
     if (placementsTree.isValid()) {

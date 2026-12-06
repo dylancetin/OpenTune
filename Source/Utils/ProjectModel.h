@@ -197,6 +197,9 @@ struct ProjectTrackEntry {
     bool mute{false};
     bool solo{false};
     juce::Colour colour;
+    // 音符编辑器多轨显示（可选属性，无格式版本变化；旧工程读为 false）
+    bool showInEditor{false};
+    bool editableInEditor{false};
     std::vector<ProjectPlacementEntry> placements;
 };
 
