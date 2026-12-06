@@ -43,6 +43,8 @@ public:
     TimeGridEditAction* commitTimeGridEdit(
         ContentKey, std::shared_ptr<const TimeGridSnapshot>, std::shared_ptr<const TimeGridSnapshot>,
         const juce::String&) override { return nullptr; }
+    ContentTimeGridMultiCommitResult commitTimeGridEditsUndoable(
+        std::vector<ContentTimeGridEditEntry>, const juce::String&) override { return {}; }
     std::optional<ContentDetectedKeyEditResult> setDetectedKey(ContentKey, const DetectedKey&) override
     {
         return std::nullopt;
