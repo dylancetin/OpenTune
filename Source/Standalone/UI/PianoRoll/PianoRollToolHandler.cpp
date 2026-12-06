@@ -1731,6 +1731,14 @@ bool PianoRollToolHandler::isEmptySpaceMouseDown(const juce::MouseEvent& e)
     return true;
 }
 
+PianoRollToolHandler::NoteHitResult PianoRollToolHandler::hitTestPressedNote(const juce::MouseEvent& e) const
+{
+    const auto sourceTime = pixelXToSourceTime(e.x);
+    if (!sourceTime || !sourceEditRange().contains(*sourceTime))
+        return {};
+    return hitTestNoteAt(ctx_.getDisplayNotes(), e);
+}
+
 bool PianoRollToolHandler::hitsNoteBodyOrResizeEdge(const juce::MouseEvent& e)
 {
     const auto sourceTime = pixelXToSourceTime(e.x);

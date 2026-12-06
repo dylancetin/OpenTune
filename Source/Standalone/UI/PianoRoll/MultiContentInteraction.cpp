@@ -274,18 +274,28 @@ bool MultiContentInteraction::mouseDown(const juce::MouseEvent& e)
     const bool extend = e.mods.isShiftDown();
     auto& primarySelection = owner_.interactionState_.noteSelection;
 
-    if (const int primaryIndex = primaryNoteIndexAt(e.getPosition()); primaryIndex >= 0) {
+    // Hit order: a primary note drawn under the press (the active track is drawn on top), then an
+    // Editable note drawn there, then a primary note within the tool's pitch tolerance.
+    auto primaryHit = owner_.findEditedPlacement() != nullptr ? owner_.toolHandler_->hitTestPressedNote(e)
+                                                              : PianoRollToolHandler::NoteHitResult{};
+    const int drawnPrimary = primaryNoteIndexAt(e.getPosition());
+    const auto hit = hitTestEditableNote(e.getPosition());
+    if (drawnPrimary < 0 && hit.valid())
+        primaryHit = {};
+    else if (primaryHit.noteIndex < 0)
+        primaryHit.noteIndex = drawnPrimary;
+    if (primaryHit.noteIndex >= 0) {
         if (!active() || toggle || extend)
             return false; // the tool selects on the primary key; other keys stay selected
-        if (primarySelection.isSelected(primaryIndex)) {
-            beginDrag(owner_.editedContentKey_, primaryIndex, e);
+        if (primaryHit.edge == NoteResizeEdge::None && primarySelection.isSelected(primaryHit.noteIndex)) {
+            beginDrag(owner_.editedContentKey_, primaryHit.noteIndex, e);
             return true;
         }
-        narrowToPrimary(); // a plain click on an unselected note replaces the selection
+        // A plain click on an unselected note replaces the selection; a resize edge is single-content.
+        narrowToPrimary();
         return false;
     }
 
-    const auto hit = hitTestEditableNote(e.getPosition());
     if (!hit.valid()) {
         // Empty space or an F0 stretch: the tool replaces its selection, so drop the other
         // keys (a marquee that starts here re-adds what it covers).
@@ -809,8 +819,12 @@ MultiContentCapabilities MultiContentInteraction::capabilities() const
 bool MultiContentInteraction::keyPressed(const juce::KeyPress& key)
 {
     using Id = KeyShortcutConfig::ShortcutId;
-    if (drag_.has_value())
-        return true; // keys wait for the drag to end
+    if (drag_.has_value()) {
+        // Keys wait for the drag to end; Escape abandons it (the release then commits nothing).
+        if (owner_.matchesShortcut(Id::CancelSelection, key))
+            cancelDrag();
+        return true;
+    }
 
     validate();
     const bool hasEditable = !editablePlacements().empty();
