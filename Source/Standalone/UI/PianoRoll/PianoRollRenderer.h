@@ -26,16 +26,16 @@
 
 namespace OpenTune {
 
+enum class PlacementRole : uint8_t { Active, Editable, Reference };
+
 struct TimelineContentPlacement
 {
     ContentKey contentKey;
     ContentTimelineProjection projection;
     juce::Colour displayColour{0xFF4A90D9}; // 轨道主题色/音符主色
-
-    bool isValid() const noexcept
-    {
-        return contentKey.isValid() && projection.isValid();
-    }
+    PlacementRole role{PlacementRole::Active};
+    juce::String trackKey;   // opaque owner-track identity (standalone: track id as string; ARA: region-sequence key). Empty = unknown.
+    bool isValid() const noexcept { return contentKey.isValid() && projection.isValid(); }
 };
 
 /**

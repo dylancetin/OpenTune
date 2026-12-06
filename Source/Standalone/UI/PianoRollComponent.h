@@ -119,6 +119,7 @@ public:
         virtual void timelineDisplayModeChanged(TimelineDisplayMode mode) { (void)mode; }
         virtual void parameterTargetWillChange(ParameterTargetChangePolicy policy) { (void)policy; }
         virtual void parameterTargetDidChange() {}
+        virtual void referencePlacementActivationRequested(const ContentKey& contentKey, const juce::String& trackKey) {}
     };
 
     enum class ScrollMode
