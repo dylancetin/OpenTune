@@ -276,8 +276,9 @@ inline int chooseRegionNearestPlayhead(const std::vector<RegionSpan>& regions, d
         const auto& r = regions[i];
         const double distance = playheadSeconds < r.startSeconds ? r.startSeconds - playheadSeconds
                                                                  : std::max(0.0, playheadSeconds - r.endSeconds);
+        const bool tie = best >= 0 && !(distance < bestDistance) && !(distance > bestDistance);
         if (distance < bestDistance
-            || (distance == bestDistance && best >= 0 && r.startSeconds < regions[static_cast<std::size_t>(best)].startSeconds)) {
+            || (tie && r.startSeconds < regions[static_cast<std::size_t>(best)].startSeconds)) {
             best = static_cast<int>(i);
             bestDistance = distance;
         }

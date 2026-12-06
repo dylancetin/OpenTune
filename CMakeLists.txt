@@ -2317,6 +2317,24 @@ if(OPENTUNE_BUILD_TESTS)
     endif()
     add_test(NAME AraTrackListModelTests COMMAND OpenTuneAraTrackListModelTests)
 
+    # ARA track list side panel: headless layout, click intents and paint (juce_gui_basics only).
+    add_executable(OpenTuneAraTrackListPanelTests
+        Tests/AraTrackListPanelTests.cpp
+        Source/Plugin/AraTrackListPanel.cpp
+    )
+    target_include_directories(OpenTuneAraTrackListPanelTests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/Source
+            ${CMAKE_CURRENT_SOURCE_DIR}/Source/Standalone)
+    target_link_libraries(OpenTuneAraTrackListPanelTests PRIVATE
+        juce::juce_gui_basics
+        juce::juce_data_structures
+        juce::juce_core)
+    if(MSVC)
+        target_compile_options(OpenTuneAraTrackListPanelTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME AraTrackListPanelTests COMMAND OpenTuneAraTrackListPanelTests)
+
     # Demo-tour load gate: a not-yet-started open is not a failed open.
     add_executable(OpenTuneDemoTourGateTests
         Tests/DemoTourGateTests.cpp

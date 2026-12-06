@@ -95,12 +95,12 @@ public:
         g.setColour(shown ? colour : colour.withAlpha(0.4f));
         g.fillRoundedRectangle(bar, 2.0f);
 
-        auto text = getLocalBounds().reduced(6, 4);
-        text.removeFromLeft(kColourBarWidth + 10);
-        text.removeFromRight(kPinButtonSize + 4); // 钉选按钮的位置
+        auto textArea = getLocalBounds().reduced(6, 4);
+        textArea.removeFromLeft(kColourBarWidth + 10);
+        textArea.removeFromRight(kPinButtonSize + 4); // 钉选按钮的位置
 
         const bool hasStatus = status_.isNotEmpty();
-        auto nameArea = hasStatus ? text.removeFromTop(text.getHeight() / 2 + 2) : text;
+        auto nameArea = hasStatus ? textArea.removeFromTop(textArea.getHeight() / 2 + 2) : textArea;
         g.setFont(UIColors::getUIFontExact(13.0f, row_.isActive ? juce::Font::bold : juce::Font::plain));
         g.setColour(row_.isActive ? colour.brighter(0.35f)
                                   : (shown ? UIColors::textPrimary : UIColors::textSecondary));
@@ -112,7 +112,7 @@ public:
             const bool failed = !busy && row_.analysis.failedRegions > 0 && row_.pin != TrackPinState::None;
             g.setColour(busy ? UIColors::statusProcessing
                              : failed ? UIColors::statusError : UIColors::textSecondary);
-            g.drawFittedText(status_, text, juce::Justification::centredLeft, 1, 0.85f);
+            g.drawFittedText(status_, textArea, juce::Justification::centredLeft, 1, 0.85f);
         }
 
         if (hasKeyboardFocus(false)) {
@@ -225,9 +225,9 @@ public:
 
     void refresh()
     {
-        const auto text = owner_.collapsed_ ? LOC_RAW("Expand track list") : LOC_RAW("Collapse track list");
-        setTitle(text);
-        setTooltip(text);
+        const auto label = owner_.collapsed_ ? LOC_RAW("Expand track list") : LOC_RAW("Collapse track list");
+        setTitle(label);
+        setTooltip(label);
         repaint();
     }
 
