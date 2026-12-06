@@ -149,6 +149,44 @@ struct ContentTimeGridMultiCommitResult {
     bool committed() const noexcept { return status == Status::Committed; }
 };
 
+// ---- Multi-content commits (one undo step across several contents) ----------------------------------
+
+// One content's part of a multi-content commit: the same arguments as
+// commitNotesAndSegmentsInRanges() (write regions W, note second ranges N, join
+// boundaries), plus the notes revision the plan was made against.
+struct ContentMultiCommitEntry {
+    ContentKey key;
+    std::vector<Note> notes;
+    std::vector<PitchCorrectionSegment> segments;
+    std::vector<ContentEditRangeFrames> writes;
+    std::vector<NoteRangeSeconds> noteRanges;
+    std::vector<int> joinAt;
+    // When set, the commit is refused (nothing applied) unless the content's
+    // current notesRevision equals this value.
+    std::optional<uint64_t> expectedNotesRevision;
+};
+
+struct ContentMultiCommitResult {
+    enum class Status {
+        Committed,       // every entry applied, one undo entry pushed
+        NothingToCommit, // no entries, or every entry had empty W and N
+        InvalidRequest,  // a key repeats, a key is invalid, or undo/redo is running
+        StaleRevision,   // an entry's expectedNotesRevision does not match; nothing applied
+        MissingContent,  // an entry's content cannot be read; nothing applied
+        CommitFailed     // entry failedIndex failed to commit; earlier entries were rolled back
+    };
+    Status status = Status::NothingToCommit;
+    // Committed snapshots, one per committed entry, in entry order.
+    std::vector<std::pair<ContentKey, ContentCommitSnapshot>> snapshots;
+    // Id of the single UndoManager entry (a CompositeUndoAction when N > 1).
+    std::uint64_t undoEntryId = 0;
+    // The entry that caused StaleRevision / MissingContent / CommitFailed / InvalidRequest.
+    std::size_t failedIndex = 0;
+    ContentKey failedKey;
+
+    bool committed() const noexcept { return status == Status::Committed; }
+};
+
 class ContentEditCommands
 {
 public:
@@ -336,6 +374,30 @@ public:
     // finalized by the processor owner, including redo invalidation and edit notification.
     virtual bool ensureTimeToolAnchorSeed(ContentKey key) = 0;
 
+    // Current snapshot of a content (message thread); nullptr when it cannot be read.
+    virtual ContentCommitSnapshot readContentSnapshot(ContentKey key) const = 0;
+
+    // Atomic multi-content commit with ONE undo step. Each entry is committed with
+    // commitNotesAndSegmentsInRanges() (no undo push), its PianoRollEditAction is
+    // built with createPianoRollEditAction(), and all actions are pushed with one
+    // UndoManager::addActions() (one CompositeUndoAction; addActions() discards the
+    // redo history once). The edit-completed notification runs once per key after
+    // the push. Keys must be unique (merge per key first; shared contents are one
+    // key). Every expectedNotesRevision is checked before anything is applied. If
+    // entry k fails to commit, the actions of entries 0..k-1 are undone in reverse
+    // order and the result reports CommitFailed: all or nothing. Notifications of
+    // the per-key commits are coalesced by a ContentEditBatchScope.
+    virtual ContentMultiCommitResult commitMultiContentUndoable(
+        std::vector<ContentMultiCommitEntry> entries,
+        const juce::String& description) = 0;
+
+    // Batch guard: between begin and end, owners may coalesce per-commit
+    // broadcasts (ARA document publication, standalone playback snapshot rebuild)
+    // and emit them once at the outermost end. Nestable; message thread only.
+    // Correctness never depends on the batch: the default does nothing.
+    virtual void beginContentEditBatch() {}
+    virtual void endContentEditBatch() {}
+
     // 一次替换整个 AutomationLane，只推进 notesRevision（gain 仅 playback 读
     // late apply，不推进 contentRevision、不使 RenderCache 失效），调用
     // republishPlaybackSource()；不 enqueue render。
@@ -345,6 +407,22 @@ public:
     // 无渲染发布入口：按 content domain 调现有装配函数，只读最新 snapshot、
     // 发布包含最新 AutomationLane 与 TimeGrid 的不可变播放源。
     virtual void republishPlaybackSource(ContentKey key) = 0;
+};
+
+// RAII form of ContentEditCommands::beginContentEditBatch()/endContentEditBatch().
+class ContentEditBatchScope
+{
+public:
+    explicit ContentEditBatchScope(ContentEditCommands& commands) : commands_(commands)
+    {
+        commands_.beginContentEditBatch();
+    }
+    ~ContentEditBatchScope() { commands_.endContentEditBatch(); }
+    ContentEditBatchScope(const ContentEditBatchScope&) = delete;
+    ContentEditBatchScope& operator=(const ContentEditBatchScope&) = delete;
+
+private:
+    ContentEditCommands& commands_;
 };
 
 } // namespace OpenTune

@@ -83,7 +83,7 @@ void registerControlMethods(ControlMethodTable& table)
     registerSelectionOps(table);      // ui.setSelection
     registerWorkspaceOps(table);      // ui.setWorkspace
     registerContentTuneOps(table);    // content.setKey, content.autoTune
-    registerContentEditOps(table);    // content.editNotes, content.setPitchShift
+    registerContentEditOps(table);    // content.editNotes, content.editNotesMulti, content.setPitchShift
     registerUndoOps(table);           // edit.getHistory, edit.undo, edit.redo
     registerTimingOps(table);         // content.shiftTiming, content.editTimeGrid
     registerTransportOps(table);      // transport.control, transport.setTempo, transport.setLoop

@@ -1,6 +1,6 @@
 # opentune-mcp
 
-OpenTune Standalone 的本地 MCP stdio 服务。提供 49 个工具：48 个工具对应现有 Control API 方法，`instances_list` 发现本机实例。编辑、预览、撤销、dirty 和音频处理均由 OpenTune 的共享产品命令执行。
+OpenTune Standalone 的本地 MCP stdio 服务。提供 50 个工具：49 个工具对应现有 Control API 方法，`instances_list` 发现本机实例。编辑、预览、撤销、dirty 和音频处理均由 OpenTune 的共享产品命令执行。
 
 ## 安装与启动
 
@@ -105,6 +105,23 @@ API handles、cursor、revision 和绝对秒数原样传递。`ContentSec`、`Ti
 ```
 
 提交时将 `dryRun` 改为 `false`。`REVISION_CONFLICT` 后重新读取状态并决定修改内容。工程重开后使用新 handles；应用重启后重新发现 instanceId。
+
+跨轨原子修改多个内容（一个撤销条目），工具 `content_edit_notes_multi`：
+
+```json
+{
+  "instanceId": "<instance>",
+  "edits": [
+    { "contentId": "<lead>", "expectedRevision": "<revision>",
+      "ops": [{ "op": "shiftCents", "select": { "all": true }, "deltaCents": -100 }] },
+    { "contentId": "<harmony>", "expectedRevision": "<revision>",
+      "ops": [{ "op": "shiftCents", "select": { "indices": [1, 2] }, "deltaCents": 300 }] }
+  ],
+  "dryRun": true
+}
+```
+
+每个 edit 与 `content_edit_notes` 的参数相同（没有 `dryRun`）。任一内容的修订号冲突时什么都不提交；两条轨共享的内容只有一个 contentId，只写一次。
 
 和声工具（能力 `harmony.v1`）：先用 `track_set` 把主旋律轨道设为 `showInEditor`（它成为参考轨），再对和声轨的内容调用。例如按主旋律做低三度和声，工具 `harmony_copy_pitch_from_reference`：
 

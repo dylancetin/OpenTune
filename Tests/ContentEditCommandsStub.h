@@ -59,6 +59,14 @@ public:
     bool ensureTimeToolAnchorSeed(ContentKey) override { return false; }
     ContentCommitSnapshot commitVolumeEnvelope(ContentKey, AutomationLane) override { return {}; }
     void republishPlaybackSource(ContentKey) override {}
+    ContentCommitSnapshot readContentSnapshot(ContentKey) const override { return {}; }
+    ContentMultiCommitResult commitMultiContentUndoable(
+        std::vector<ContentMultiCommitEntry>, const juce::String&) override
+    {
+        ContentMultiCommitResult result;
+        result.status = ContentMultiCommitResult::Status::CommitFailed;
+        return result;
+    }
 };
 
 } // namespace OpenTune::TestSupport

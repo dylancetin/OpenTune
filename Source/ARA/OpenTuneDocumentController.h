@@ -23,6 +23,8 @@
 #include "../Runtime/ProcessRenderRuntime.h"
 #include "../Services/F0ExtractionService.h"
 #include "../Content/ContentKey.h"
+#include "../Content/RoutedContentEditCommands.h"
+#include "../Utils/UndoManager.h"
 #include "../Content/OriginalF0FailureEvent.h"
 #include "../Utils/AppPreferences.h"
 #include "../Utils/Note.h"
@@ -201,6 +203,13 @@ private:
     AppPreferences appPreferences_;
     juce::ChangeBroadcaster presentationChanges_;
     bool editingTransaction_{false};
+    int editBatchDepth_{0};
+    bool editBatchPublishPending_{false};
+    bool editBatchRefreshRenderPlansPending_{false};
+    std::shared_ptr<RoutedContentEditCommands> documentContentCommands_ =
+        std::make_shared<RoutedContentEditCommands>();
+    // Declared after the router: destroyed first, so no action replays during teardown.
+    UndoManager documentUndoManager_;
     std::vector<AudioSource> audioSources_;
     std::list<AudioModification> audioModifications_;
     std::vector<PlaybackRegion> playbackRegions_;
@@ -291,6 +300,28 @@ public:
     const PlayHeadState& getSharedPlayHeadState() const noexcept { return sharedPlayHeadState_; }
     /** Message thread: stable address handed to the audio callback at bind. */
     PlayHeadState& getSharedPlayHeadStateForAudio() noexcept { return sharedPlayHeadState_; }
+
+    // ---- Document-scoped undo (multitrack editing) -----------------------------------------
+    // One edit history per document, shared by every bound processor
+    // (OpenTuneAudioProcessor::getUndoManager() returns it while bound). Message thread only.
+    UndoManager& getDocumentUndoManager() noexcept { return documentUndoManager_; }
+    // Commands undo actions on ARA keys capture: they forward to any registered
+    // processor's commands and hold no processor, so an action outlives the instance
+    // that issued it. With no instance registered, replays fail cleanly.
+    std::shared_ptr<ContentEditCommands> getDocumentContentCommands() const noexcept
+    {
+        return documentContentCommands_;
+    }
+    // Called by a processor on bind / in its destructor. owner identifies the processor.
+    void registerContentCommands(const void* owner, std::shared_ptr<ContentEditCommands> commands);
+    void unregisterContentCommands(const void* owner);
+
+    // Edit batch (nestable): publishDocumentChanges() calls inside the batch are
+    // coalesced into one publication at the outermost end (the same suppression an
+    // ARA editing transaction gives). Message thread only.
+    void beginEditBatch() noexcept;
+    void endEditBatch();
+    bool isInEditBatch() const noexcept { return editBatchDepth_ > 0; }
 
     // ARA mutation API — Processor delegates ARA writes here
     bool applyNotesToModification(const ContentKey& key, std::vector<Note> notes);
