@@ -1196,6 +1196,10 @@ int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot = makeSnapshot();
+    // 独立验收先跑：不受后续缩放/条带检查结果影响
+    if (!verifyReferencePlacements(snapshot))
+        return 1;
+    std::puts("reference placements: passed");
     for (auto scheme : {AudioEditingScheme::Scheme::CorrectedF0Primary, AudioEditingScheme::Scheme::NotesPrimary})
         for (float scale : {1.0f, 1.25f})
             if (!verifyZoom(snapshot, scheme, scale))
@@ -1214,8 +1218,6 @@ int main()
         std::fprintf(stderr, "waveform preheat column endpoints mismatch the renderer\n");
         return 1;
     }
-    if (!verifyReferencePlacements(snapshot))
-        return 1;
     std::puts("PianoRollZoomRenderTests passed (zoom gestures plus F0 cross-camera geometry and strips, "
               "OpenTune and OpenDyne, 1x and 1.25x; preheat debt timing; preheat column endpoints; "
               "reference placements).");
