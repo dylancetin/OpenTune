@@ -9,6 +9,7 @@
 #include "../../../Utils/TimeCoordinate.h"
 #include "../../../Utils/TimeGridEdit.h"
 #include "../../../Utils/LocalizationManager.h"
+#include "NotePitchStep.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -191,6 +192,33 @@ void PianoRollToolHandler::finishMouseParameterTargetChange()
     const auto before = std::move(*mouseParameterTargetBefore_);
     mouseParameterTargetBefore_.reset();
     finishParameterTargetChange(before);
+}
+
+NotePitchStep::DragMode PianoRollToolHandler::dragPitchStepMode(bool altDown) const
+{
+    NotePitchStep::DragMode mode;
+    mode.openDyne = AudioEditingScheme::usesNotesPrimaryScheme(ctx_.getAudioEditingScheme());
+    mode.altBypass = altDown;
+    mode.snapWholeMoveToStandardPitch = ctx_.shouldSnapWholeNoteMoveToStandardPitch
+        && ctx_.shouldSnapWholeNoteMoveToStandardPitch();
+    mode.gridMode = pitchGridMode_;
+    // 循环不变量：拖拽期间活动调式不变，量化配置只取一次
+    mode.scaleSnap = ctx_.getActiveScaleSnap ? ctx_.getActiveScaleSnap() : std::nullopt;
+    return mode;
+}
+
+NotePitchStep::KeyMode PianoRollToolHandler::keyboardPitchStepMode() const
+{
+    NotePitchStep::KeyMode mode;
+    mode.openDyne = AudioEditingScheme::usesNotesPrimaryScheme(ctx_.getAudioEditingScheme());
+    mode.standardPitch = !mode.openDyne
+        && ctx_.shouldSnapWholeNoteMoveToStandardPitch
+        && ctx_.shouldSnapWholeNoteMoveToStandardPitch();
+    mode.gridMode = pitchGridMode_;
+    mode.scaleSnap = ctx_.getActiveScaleSnap
+        ? ctx_.getActiveScaleSnap().value_or(ScaleSnapConfig{})
+        : ScaleSnapConfig{};
+    return mode;
 }
 
 void PianoRollToolHandler::setTool(ToolId tool)
@@ -1605,17 +1633,12 @@ void PianoRollToolHandler::moveSelectedNotesPitchByKeyboard(int direction, bool 
         return;
     }
 
-    const bool openDyne = AudioEditingScheme::usesNotesPrimaryScheme(ctx_.getAudioEditingScheme());
-    const bool standardPitch = !openDyne
-        && ctx_.shouldSnapWholeNoteMoveToStandardPitch
-        && ctx_.shouldSnapWholeNoteMoveToStandardPitch();
-    const bool noSnap = openDyne && pitchGridMode_ == PitchGridMode::NoSnap;
-    const bool scaleSnapEnabled = openDyne
-        ? pitchGridMode_ == PitchGridMode::KeyScale
-        : !standardPitch;
-    const auto scaleSnap = ctx_.getActiveScaleSnap
-        ? ctx_.getActiveScaleSnap().value_or(ScaleSnapConfig{})
-        : ScaleSnapConfig{};
+    const auto keyMode = keyboardPitchStepMode();
+    NotePitchStep::KeyStep step;
+    step.direction = direction;
+    step.fineCents = fineCents;
+    step.resetToSung = resetToSung;
+    step.semitoneIgnoringScale = semitoneIgnoringScale;
 
     ContentNoteValueEditRequest valueRequest;
     const auto f0tl = ctx_.getF0Timeline();
@@ -1625,37 +1648,7 @@ void PianoRollToolHandler::moveSelectedNotesPitchByKeyboard(int direction, bool 
         const auto& note = notes[static_cast<size_t>(noteIndex)];
         const float baseMidi = PitchUtils::freqToMidi(note.pitch);
         const float initialOffset = note.pitchOffset;
-        const float currentMidi = baseMidi + initialOffset;
-        float targetMidi = currentMidi;
-        if (resetToSung) {
-            // originalPitch is the sung pitch; notes without it have nothing to return to.
-            if (note.originalPitch > 0.0f)
-                targetMidi = PitchUtils::freqToMidi(note.originalPitch);
-        } else if (fineCents) {
-            targetMidi += static_cast<float>(direction) * 0.01f;
-        } else if (semitoneIgnoringScale) {
-            // To the next whole semitone, whatever the grid mode.
-            targetMidi = direction > 0
-                ? std::floor(currentMidi) + 1.0f
-                : std::ceil(currentMidi) - 1.0f;
-        } else if (noSnap) {
-            targetMidi += static_cast<float>(direction) * 0.01f;
-        } else if (scaleSnapEnabled) {
-            const float firstCandidate = direction > 0
-                ? std::floor(currentMidi) + 1.0f
-                : std::ceil(currentMidi) - 1.0f;
-            for (int distance = 0; distance < 12; ++distance) {
-                const float candidate = firstCandidate + static_cast<float>(direction * distance);
-                if (std::abs(scaleSnap.quantizeMidiToActiveScale(candidate) - candidate) <= 0.001f) {
-                    targetMidi = candidate;
-                    break;
-                }
-            }
-        } else {
-            targetMidi = direction > 0
-                ? std::floor(currentMidi) + 1.0f
-                : std::ceil(currentMidi) - 1.0f;
-        }
+        const float targetMidi = NotePitchStep::keyTargetMidi(note, step, keyMode);
         const float finalOffset = targetMidi - baseMidi;
         if (std::abs(finalOffset - initialOffset) <= 0.001f)
             continue;
@@ -1736,6 +1729,14 @@ bool PianoRollToolHandler::isEmptySpaceMouseDown(const juce::MouseEvent& e)
     }
 
     return true;
+}
+
+PianoRollToolHandler::NoteHitResult PianoRollToolHandler::hitTestPressedNote(const juce::MouseEvent& e) const
+{
+    const auto sourceTime = pixelXToSourceTime(e.x);
+    if (!sourceTime || !sourceEditRange().contains(*sourceTime))
+        return {};
+    return hitTestNoteAt(ctx_.getDisplayNotes(), e);
 }
 
 bool PianoRollToolHandler::hitsNoteBodyOrResizeEdge(const juce::MouseEvent& e)
@@ -2802,47 +2803,20 @@ void PianoRollToolHandler::dragNotePitch(const juce::MouseEvent& e, bool allowAu
         deltaSemitones = 12.0f * std::log2(currentF0 / startF0);
     }
 
-    const bool openDyne = AudioEditingScheme::usesNotesPrimaryScheme(ctx_.getAudioEditingScheme());
     // Alt 拖拽期间临时解除吸附（保留连续 cents），OpenTune/OpenDyne 统一。
-    const bool altBypass = e.mods.isAltDown();
-    const bool snapWholeMoveToStandardPitch = !openDyne
-        && !altBypass
-        && ctx_.shouldSnapWholeNoteMoveToStandardPitch
-        && ctx_.shouldSnapWholeNoteMoveToStandardPitch();
+    const auto dragMode = dragPitchStepMode(e.mods.isAltDown());
     auto& notes = workingDraftNotes(ctx_);
     resetDraftNotesToBaseline(ctx_);
-    float wholeMoveDeltaSemitones = deltaSemitones;
-    if (snapWholeMoveToStandardPitch) {
-        const auto& baselineNotes = draftBaselineNotes(ctx_);
-        const auto& anchor = baselineNotes[static_cast<size_t>(state.noteDrag.anchorNoteIndex)];
-        const float anchorMidi = PitchUtils::freqToMidi(anchor.pitch) + anchor.pitchOffset;
-        wholeMoveDeltaSemitones = std::round(anchorMidi + deltaSemitones) - anchorMidi;
-    }
-
-    // 循环不变量：拖拽期间活动调式不变，量化配置只取一次
-    const auto scaleSnap = ctx_.getActiveScaleSnap ? ctx_.getActiveScaleSnap() : std::nullopt;
+    const auto& baselineNotes = draftBaselineNotes(ctx_);
+    const float wholeMoveDeltaSemitones = NotePitchStep::wholeMoveDeltaSemitones(
+        baselineNotes[static_cast<size_t>(state.noteDrag.anchorNoteIndex)], deltaSemitones, dragMode);
 
     ContentNoteValueEditRequest valueRequest;
     for (int noteIndex : state.noteDrag.draggedNoteIndices) {
-        const auto& note = notes[static_cast<size_t>(noteIndex)];
-        const float initialOffset = draftBaselineNotes(ctx_)[static_cast<size_t>(noteIndex)].pitchOffset;
-        // 连续基准 MIDI（不提前取整）：SNAP 目标全程保持连续语义
-        const float baseMidi = PitchUtils::freqToMidi(note.pitch);
-        const float targetMidi = baseMidi + initialOffset + wholeMoveDeltaSemitones;
-        // OpenTune 恒量化到活动调式；OpenDyne 按 Pitch Grid 三态，KeyScale 与 OpenTune 同源量化。
-        float snappedMidi = targetMidi;
-        if (!altBypass && !snapWholeMoveToStandardPitch) {
-            if (!openDyne || pitchGridMode_ == PitchGridMode::KeyScale) {
-                snappedMidi = scaleSnap.value_or(ScaleSnapConfig{}).quantizeMidiToActiveScale(targetMidi);
-            } else if (pitchGridMode_ == PitchGridMode::Chromatic) {
-                snappedMidi = std::round(targetMidi);  // 吸附到最近半音
-            }
-            // NoSnap：自由模式，保留连续 cents
-        }
-        // pitchOffset = snappedMidi - baseMidi ⇒ getAdjustedPitch() 精确等于目标 MIDI 频率；
-        // 仅实际变化才写 pitchOffset/dirty，否则保留 baseline
-        const float finalOffset = snappedMidi - baseMidi;
-        if (std::abs(finalOffset - initialOffset) > 0.001f) {
+        const auto& baseline = baselineNotes[static_cast<size_t>(noteIndex)];
+        // pitchOffset 由共享规则求得；仅实际变化才写 pitchOffset/dirty，否则保留 baseline
+        const float finalOffset = NotePitchStep::dragPitchOffset(baseline, wholeMoveDeltaSemitones, dragMode);
+        if (std::abs(finalOffset - baseline.pitchOffset) > 0.001f) {
             ContentNoteValueEdit edit;
             edit.kind = ContentNoteValueEdit::Kind::SetPitchOffset;
             edit.position = static_cast<std::size_t>(noteIndex);

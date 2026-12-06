@@ -1290,6 +1290,7 @@ PianoRollComponent::PianoRollComponent(const PlayHeadState& playHeadState,
       eqCursor_(CursorThemeManager::getInstance().resolveCursor(
           juce::MouseCursor(ToolbarIcons::createEqIconImage(), 12, 12))),
       transportControlsEnabled_(transportControlsEnabled) {
+    multiContent_ = std::make_unique<MultiContentInteraction>(*this);
     initializeUIComponents();
     initializeRenderer();
     initializeToolHandler();
@@ -1868,10 +1869,17 @@ juce::Rectangle<int> PianoRollComponent::getLineAnchorPreviewBounds() const
 
 void PianoRollComponent::invalidateLiveNotes(const std::vector<Note>& beforeNotes, const std::vector<Note>& afterNotes)
 {
+    invalidateLiveNotesForKey(editedContentKey_, beforeNotes, afterNotes);
+}
+
+void PianoRollComponent::invalidateLiveNotesForKey(ContentKey key,
+                                                   const std::vector<Note>& beforeNotes,
+                                                   const std::vector<Note>& afterNotes)
+{
     // 一次活动读取：旧/新音符矩形经各活动 placement 自己的映射投影（同 key 多
     // placement 逐一覆盖），端点裁剪与 F0 选区派生共用同一 committed 快照
     const double buildT0 = OpenTune::TimeCoordinate::monotonicMilliseconds();
-    auto active = buildContentRenderItem(editedContentKey_);
+    auto active = buildContentRenderItem(key);
     if (active.has_value())
         recordRenderProbe(RenderProbePoint::SnapshotBuild,
                           OpenTune::TimeCoordinate::monotonicMilliseconds() - buildT0, 1);
@@ -1904,15 +1912,17 @@ void PianoRollComponent::invalidateLiveNotes(const std::vector<Note>& beforeNote
         // （曲线斜率 / gainFactor 最大 2.5 倍）：拖拽中逐音符先赋内容区全高、
         // 裁视口（保住中心越界音符仍可见的 blob 边缘 X 区间），再合并。
         // 以拖拽状态驱动，不依赖 previewSnapshot 非空。
-        const bool fullHeightPerNote = interactionState_.noteDrag.isDraggingNotes
-            || interactionState_.isModDriftDragging
-            || interactionState_.isVolumeDragging
-            || (isOpenDyne() && interactionState_.noteResize.isResizing);
+        // 多内容拖拽只预览音符（曲线在 mouseUp 烘焙）：非编辑 key 只登记音符矩形。
+        const bool fullHeightPerNote = key == editedContentKey_
+            && (interactionState_.noteDrag.isDraggingNotes
+                || interactionState_.isModDriftDragging
+                || interactionState_.isVolumeDragging
+                || (isOpenDyne() && interactionState_.noteResize.isResizing));
         const auto viewport = getTimelineViewportBounds();
 
         for (const auto& placement : timelineContentPlacements_)
         {
-            if (!placement.isValid() || placement.contentKey != editedContentKey_
+            if (!placement.isValid() || placement.contentKey != key
                 || placement.role == PlacementRole::Reference)
                 continue;
             const PianoRollTimeMap map(placement.projection, *active->committedSnapshot->timeGrid, mapper);
@@ -2303,6 +2313,9 @@ void PianoRollComponent::drawTimeGridHandles(juce::Graphics& g, OverlayPassItems
 
 void PianoRollComponent::drawSelectedNoteHighlights(juce::Graphics& g, OverlayPassItems& pass)
 {
+    // 跨轨选择：各 Editable placement 以自身轨道色画选中高亮
+    multiContent_->drawSelectionHighlights(g, pass.shared);
+
     if (interactionState_.noteSelection.selectedIndices.empty()) return;
 
     const auto placed = activeContent(pass);
@@ -3391,6 +3404,16 @@ int PianoRollComponent::getTimelineContentStartX() const noexcept
 
 bool PianoRollComponent::getSingleSelectedNoteParameters(float& retuneSpeedPercent, float& vibratoDepth, float& vibratoRate) const
 {
+    // 跨轨选择：显示全部选中音符的参数（不同值时取第一个音符的值并标为 Mixed）
+    if (multiContent_->active()) {
+        const auto readout = multiContent_->parameterReadout();
+        if (!readout)
+            return false;
+        retuneSpeedPercent = readout->retuneSpeedPercent;
+        vibratoDepth = readout->vibratoDepth;
+        vibratoRate = readout->vibratoRate;
+        return true;
+    }
     const auto notes = getEditedContentNotesCopy();
     if (interactionState_.noteSelection.selectedIndices.size() != 1) {
         return false;
@@ -3410,6 +3433,17 @@ bool PianoRollComponent::getSingleSelectedNoteParameters(float& retuneSpeedPerce
     vibratoDepth = juce::jlimit(0.0f, 100.0f, resolvedVibratoDepth);
     vibratoRate = juce::jlimit(3.0f, 12.0f, resolvedVibratoRate);
     return true;
+}
+
+PianoRollComponent::SelectionParameterMixedState PianoRollComponent::getSelectionParameterMixedState() const
+{
+    SelectionParameterMixedState state;
+    if (const auto readout = multiContent_->parameterReadout()) {
+        state.retuneSpeed = readout->retuneSpeedMixed;
+        state.vibratoDepth = readout->vibratoDepthMixed;
+        state.vibratoRate = readout->vibratoRateMixed;
+    }
+    return state;
 }
 
 juce::String PianoRollComponent::describeParameterEdit(AudioEditingScheme::ParameterId id,
@@ -3449,6 +3483,13 @@ AudioEditingScheme::ParameterEditResult PianoRollComponent::editParameter(AudioE
             value = juce::jlimit(PitchControlConfig::kMinNoteSplitCents,
                                  PitchControlConfig::kMaxNoteSplitCents, value);
             break;
+    }
+
+    // 跨轨选择：旋钮作用于全部轨道的选中音符（一次撤销）；Note Split 是单内容区段操作，先收窄。
+    if (multiContent_->active()) {
+        if (id != AudioEditingScheme::ParameterId::NoteSplit)
+            return multiContent_->editParameter(id, value);
+        multiContent_->narrowToPrimary();
     }
 
     const bool hasSelectedNotes = !interactionState_.noteSelection.empty();
@@ -4112,6 +4153,7 @@ void PianoRollComponent::applyEditedContent(ContentKey contentKey,
         // 切换编辑目标时清空全部选择状态，避免旧 clip 选择残留
         interactionState_.noteSelection.clear();
         interactionState_.frameSelection.clear();
+        multiContent_->reset();
     }
 
     // notes 和 pitchCurve 通过 commitNotesAndPitchCurve 同步写入 store
@@ -4565,6 +4607,9 @@ void PianoRollComponent::onHeartbeatTick()
         waveformMipmapCache_.buildIncremental(waveformMipmapCache_.hasPreheatDebt()
             ? kWaveformPreheatBudgetMs : kWaveformHeartbeatBudgetMs);
 
+    // 跨轨选择：外部修订（撤销、其他编辑器、Control API）使对应 key 的选择失效
+    multiContent_->validate();
+
     if (!isShowing())
         return;
 
@@ -4934,6 +4979,8 @@ void PianoRollComponent::setCurrentTool(ToolId tool) {
 
     const bool toolChanged = currentTool_ != tool;
     const ToolId previousTool = currentTool_;
+    if (toolChanged)
+        multiContent_->cancelDrag();
     const bool clearsFrameSelection = toolChanged && tool == ToolId::TimeTool
         && !interactionState_.frameSelection.ranges.empty();
     if (clearsFrameSelection)
@@ -5229,6 +5276,9 @@ void PianoRollComponent::mouseMove(const juce::MouseEvent& e) {
     if (openDyneZoomPanActive_ || interactionState_.isPanning)
         return;
     // 普通情况：ToolHandler 是唯一 cursor 权威，一次事件最多一次 setMouseCursor
+    // （Editable 音符悬停由多内容路径给出拖拽光标）
+    if (multiContent_->mouseMove(e))
+        return;
     toolHandler_->mouseMove(e);
 }
 
@@ -5250,6 +5300,8 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& e) {
         restoreOpenDyneZoomState();
         return;
     }
+    if (multiContent_->mouseDoubleClick(e))
+        return;
     toolHandler_->mouseDoubleClick(e);
 }
 
@@ -5517,6 +5569,11 @@ void PianoRollComponent::dispatchMouseDown(const juce::MouseEvent& e) {
         }
     }
 
+    // 跨轨选择（Editable placement）：命中 Editable 音符的选择/拖拽、以及多内容拖拽
+    // 由独立路径接管；无 Editable placement 时不消费任何按压，单轨行为不变。
+    if (multiContent_->mouseDown(e))
+        return;
+
     // Ctrl+drag panning 锟?only on non-interactive area, so existing
     // Ctrl+click behaviors (note toggle selection, context menu) work.
     if (e.mods.isCtrlDown() && !e.mods.isPopupMenu() && e.x >= getTimelineContentStartX()) {
@@ -5581,6 +5638,7 @@ void PianoRollComponent::dispatchMouseDown(const juce::MouseEvent& e) {
     }
 
     toolHandler_->mouseDown(e);
+    multiContent_->afterToolMouseDown(e);
 }
 
 void PianoRollComponent::dispatchMouseDrag(const juce::MouseEvent& e) {
@@ -5641,7 +5699,11 @@ void PianoRollComponent::dispatchMouseDrag(const juce::MouseEvent& e) {
     if (referenceActivationPress_)
         return;
 
+    if (multiContent_->mouseDrag(e))
+        return;
+
     toolHandler_->mouseDrag(e);
+    multiContent_->afterToolMouseDrag(e);
     // Tool handlers invalidate either live note content or transient preview
     // feedback directly.
 }
@@ -5674,6 +5736,12 @@ void PianoRollComponent::dispatchMouseUp(const juce::MouseEvent& e) {
         return;
     }
 
+    if (multiContent_->mouseUp(e)) {
+        grabKeyboardFocus();
+        return;
+    }
+
+    multiContent_->beforeToolMouseUp(e);
     toolHandler_->mouseUp(e);
     grabKeyboardFocus();
 }
@@ -6381,6 +6449,10 @@ bool PianoRollComponent::keyPressed(const juce::KeyPress& key) {
     if (handleViewportShortcut(key))
         return true;
 
+    // 跨轨选择存在时：移调/删除/全选/Esc 走多内容路径；单内容键先收窄到编辑 key。
+    if (multiContent_->keyPressed(key))
+        return true;
+
     const auto keyCode = key.getKeyCode();
     if (!key.getModifiers().isAnyModifierKeyDown()
         && (keyCode == juce::KeyPress::upKey || keyCode == juce::KeyPress::downKey
@@ -6437,7 +6509,12 @@ std::optional<PianoRollRenderer::ContentRenderItem> PianoRollComponent::buildCon
     PianoRollRenderer::ContentRenderItem item;
     item.committedSnapshot = committed;
 
-    if (key == editedContentKey_) {
+    if (auto preview = multiContent_->previewSnapshotFor(key)) {
+        // 多内容拖拽预览（任意 key，只含音符；曲线在 mouseUp 提交时烘焙）
+        item.ownerSnapshot = std::move(preview);
+        item.displayNotes = &item.ownerSnapshot->notes;
+        item.volumeEnvelope = &item.ownerSnapshot->volumeEnvelope;
+    } else if (key == editedContentKey_) {
         // 拖拽预览：ownerSnapshot 直接消费 noteDrag.previewSnapshot（已含 scratch 后
         // 经 applyCorrectionToRange 烘焙的 pitchCurve 与 working notes），
         // curve 与 displayNotes 均取自该 snapshot，renderer 无需任何覆盖注入。
@@ -6620,6 +6697,18 @@ juce::String PianoRollComponent::AutoTuneApplyResult::message() const
 
 PianoRollComponent::AutoTuneApplyResult PianoRollComponent::applyAutoTuneToSelection()
 {
+    // 跨轨选择：AUTO/SNAP 把全部选中音符吸附到编辑器音阶（一次撤销）；不重新生成音符。
+    if (multiContent_->active()) {
+        const auto result = multiContent_->snapToScale();
+        if (result.applied())
+            return { AutoTuneApplyStatus::Applied };
+        if (result.status == MultiContentEditStatus::NoChange)
+            return { AutoTuneApplyStatus::NoChange };
+        if (result.status == MultiContentEditStatus::Unsupported)
+            return { AutoTuneApplyStatus::NoCurve };
+        return { AutoTuneApplyStatus::NoContent };
+    }
+
     if (!currentCurve_) {
         return { AutoTuneApplyStatus::NoCurve };
     }

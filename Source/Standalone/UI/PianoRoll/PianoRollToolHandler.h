@@ -27,6 +27,7 @@
 #include "../../../Utils/EraserStrokeEdit.h"
 #include "../../../Utils/ManualCorrectionEdit.h"
 #include "../../../Utils/DrawNoteEdit.h"
+#include "NotePitchStep.h"
 #include <vector>
 #include <functional>
 #include <cstdint>
@@ -277,6 +278,20 @@ public:
 
     void setTool(ToolId tool);
     void setPitchGridMode(PitchGridMode mode) { pitchGridMode_ = mode; }
+    ToolId getTool() const noexcept { return currentTool_; }
+    // Snapping of the whole-note pitch drag and of the Up/Down keys (shared with the
+    // multi-content path so both gestures snap alike).
+    NotePitchStep::DragMode dragPitchStepMode(bool altDown) const;
+    NotePitchStep::KeyMode keyboardPitchStepMode() const;
+
+    struct NoteHitResult
+    {
+        int noteIndex = -1;
+        NoteResizeEdge edge = NoteResizeEdge::None;
+    };
+    // The displayed note under a press as the Select tool hit-tests it (body or resize edge,
+    // inside the edit range); noteIndex -1 when none.
+    NoteHitResult hitTestPressedNote(const juce::MouseEvent& e) const;
     void mouseMove(const juce::MouseEvent& e);
     void mouseDown(const juce::MouseEvent& e);
     void mouseDrag(const juce::MouseEvent& e);
@@ -408,12 +423,6 @@ private:
 
 
     // === Note 选择辅助 ===
-    struct NoteHitResult
-    {
-        int noteIndex = -1;
-        NoteResizeEdge edge = NoteResizeEdge::None;
-    };
-
     NoteHitResult hitTestNoteAt(const std::vector<Note>& notes, const juce::MouseEvent& e) const;
     int findNoteIndexAt(const std::vector<Note>& notes, double time, float targetPitchHz, float pitchToleranceSemitones);
     std::vector<int> collectSelectedNoteIndices(const std::vector<Note>& notes);

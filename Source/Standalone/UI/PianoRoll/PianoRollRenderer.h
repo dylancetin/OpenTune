@@ -29,8 +29,8 @@ namespace OpenTune {
 /**
  * 卷帘中一个 placement 的显示角色。
  * - Active：唯一编辑内容（editedContentKey_ 所在 placement，既有行为）。
- * - Editable：非主 placement，phase 2 才允许选择/编辑；phase 1 绘制为略暗的
- *   Active 样式，点击视为 ghost 点击（激活请求）。
+ * - Editable：非主 placement，绘制为略暗的 Active 样式；Select/Pitch 工具下可跨轨
+ *   选择并编辑其音符（MultiContentInteraction），双击音符请求激活其轨道。
  * - Reference：只读 ghost，只画音符本体（淡色 + 轨道色描边），对所有工具惰性。
  */
 enum class PlacementRole : uint8_t { Active, Editable, Reference };

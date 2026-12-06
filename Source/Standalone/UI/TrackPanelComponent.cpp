@@ -140,7 +140,8 @@ juce::String NoteEditorDisplayButton::getTooltip()
         case NoteEditorDisplayState::Visible:  stateText = LOC(kNoteEditorDisplayVisible); break;
         case NoteEditorDisplayState::Editable: stateText = LOC(kNoteEditorDisplayEditable); break;
     }
-    auto tip = LOC(kNoteEditorDisplayTooltip) + " (" + stateText + ")";
+    auto tip = LOC(kNoteEditorDisplayTooltip) + " (" + stateText + ")\n"
+             + LOC_RAW("Right-click the track for Editable: select and edit its notes together with the active track");
     if (sharesActiveContent_)
         tip << "\n" << sharedContentWarningText();
     return tip;
