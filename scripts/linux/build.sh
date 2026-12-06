@@ -45,6 +45,9 @@ link() { [ -e "$2" ] || [ -L "$2" ] || ln -s "$1" "$2"; }
 mkdir -p "${SRC}/ThirdParty" "${SRC}/models" "${SRC}/pc_nsf_hifigan_44.1k_ONNX"
 link "${DEPS}/soundtouch-2.3.2" "${SRC}/ThirdParty/soundtouch-2.3.2"
 link "${DEPS}/models-root/models/fcpe.onnx" "${SRC}/models/fcpe.onnx"
+# Tests that run from the source dir resolve models via <source>/models (as on a dev box
+# where the models are installed next to the sources), so also provide hifigan.onnx there.
+link "${DEPS}/models-root/pc_nsf_hifigan_44.1k_ONNX/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.onnx" "${SRC}/models/hifigan.onnx"
 link "${DEPS}/models-root/pc_nsf_hifigan_44.1k_ONNX/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.onnx" \
      "${SRC}/pc_nsf_hifigan_44.1k_ONNX/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.onnx"
 
