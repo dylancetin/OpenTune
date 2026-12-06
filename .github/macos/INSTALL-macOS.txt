@@ -1,0 +1,70 @@
+OpenTune for macOS: unsigned test build
+=======================================
+
+This build is Universal2: it runs natively on Apple Silicon and on Intel Macs.
+It needs macOS 12.0 or newer.
+
+It is ad-hoc signed and NOT notarized by Apple. macOS Gatekeeper blocks
+downloaded unsigned software until you allow it (see "Gatekeeper" below).
+
+There are two downloads with the same contents. Use one.
+
+
+Option A: the installer (OpenTune-macOS-Universal2-unsigned.pkg)
+-----------------------------------------------------------------
+
+It installs:
+  /Applications/OpenTune.app                              (Standalone app + AI models)
+  /Library/Audio/Plug-Ins/VST3/OpenTune.vst3              (VST3 / ARA2 plug-in)
+  /Library/Audio/Plug-Ins/Components/OpenTune.component   (AU plug-in, own copy of the models)
+
+1. Remove the download quarantine, then open the installer:
+     xattr -d com.apple.quarantine ~/Downloads/OpenTune-macOS-Universal2-unsigned.pkg
+     open ~/Downloads/OpenTune-macOS-Universal2-unsigned.pkg
+   Or double-click it; when macOS refuses, open System Settings > Privacy & Security,
+   scroll down and click "Open Anyway" for the package.
+2. Follow the installer. Files it installs are not quarantined.
+
+
+Option B: manual install (OpenTune-macOS-Universal2-unsigned.zip)
+-----------------------------------------------------------------
+
+Unzip it (double-click in Finder), then in Terminal from the unzipped folder:
+
+  # Standalone app. Keep it at exactly this path: the VST3 has no models of its
+  # own and loads them from /Applications/OpenTune.app/Contents/Resources/models.
+  ditto OpenTune.app /Applications/OpenTune.app
+
+  # VST3 (current user only; use /Library/Audio/Plug-Ins/VST3 for all users)
+  mkdir -p ~/Library/Audio/Plug-Ins/VST3
+  ditto OpenTune.vst3 ~/Library/Audio/Plug-Ins/VST3/OpenTune.vst3
+
+  # AU (current user only; use /Library/Audio/Plug-Ins/Components for all users)
+  mkdir -p ~/Library/Audio/Plug-Ins/Components
+  ditto OpenTune.component ~/Library/Audio/Plug-Ins/Components/OpenTune.component
+
+  # Remove the download quarantine from everything you installed
+  xattr -dr com.apple.quarantine /Applications/OpenTune.app
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/OpenTune.vst3
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/OpenTune.component
+
+Remove older copies first if you installed OpenTune before, so a DAW does not
+see two plug-ins with the same identity. Do not keep both a per-user copy and a
+system-wide (/Library/...) copy of the same plug-in.
+
+
+Gatekeeper
+----------
+
+If macOS says OpenTune "cannot be opened because Apple cannot check it for
+malicious software" or that it is "damaged":
+  - run the xattr -dr com.apple.quarantine commands above, or
+  - try to open it once, then System Settings > Privacy & Security > "Open Anyway".
+    (On macOS 15 and newer, right-click > Open no longer bypasses Gatekeeper.)
+
+After installing or updating the AU, a DAW may need a rescan. To force macOS to
+re-validate Audio Units you can run:  killall -9 AudioComponentRegistrar
+Logic Pro: Settings > Plug-in Manager > Reset & Rescan Selection.
+
+The models (fcpe.onnx, hifigan.onnx) are inside the bundles under
+Contents/Resources/models; nothing has to be downloaded separately.

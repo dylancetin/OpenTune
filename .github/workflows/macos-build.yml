@@ -1,0 +1,202 @@
+name: macOS build
+
+# The only workflow on this branch: one unsigned macOS Universal2 build
+# (x86_64 + arm64) of the Standalone app, VST3 and AU, with the AI models.
+# No Windows, iOS, tests or signing secrets. Each run on the multitrack branch
+# replaces the assets of the rolling prerelease "multitrack-latest".
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - multitrack
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS Universal2 (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+      CCACHE_MAXSIZE: 2G
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+      RELEASE_TAG: multitrack-latest
+      ASSET_BASENAME: OpenTune-macOS-Universal2-unsigned
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set build label
+        run: echo "OPENTUNE_BUILD_LABEL=$(git rev-parse --short=7 HEAD)" >> "${GITHUB_ENV}"
+
+      - name: Install Ninja and ccache
+        run: |
+          brew install ninja ccache
+          xcodebuild -version
+          cmake --version
+
+      - name: Restore cached models
+        uses: actions/cache@v4
+        with:
+          path: |
+            models/fcpe.onnx
+            pc_nsf_hifigan_44.1k_ONNX
+          key: models-${{ hashFiles('scripts/github_actions/fetch-models.py') }}
+
+      - name: Download macOS dependencies
+        run: bash scripts/github_actions/fetch-macos-deps.sh
+
+      - name: Restore cached ONNX Runtime
+        id: ort-cache
+        uses: actions/cache@v4
+        with:
+          path: ThirdParty/onnxruntime-osx-universal2-1.20.0
+          key: onnxruntime-osx-universal2-1.20.0-${{ hashFiles('scripts/build-onnxruntime-macos.sh') }}
+
+      - name: Assemble ONNX Runtime universal2
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-onnxruntime-macos.sh
+
+      - name: Remove ONNX Runtime intermediate directories
+        if: always()
+        run: rm -rf ThirdParty/.onnxruntime-1.20.0-package
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-macos-universal2-${{ github.sha }}
+          restore-keys: ccache-macos-universal2-
+
+      # SIGN_IDENTITY and PKG_SIGN_IDENTITY stay unset, so package-macos.sh
+      # ad-hoc signs (codesign -s -) every bundle and builds an unsigned PKG.
+      - name: Build Universal2 and package (ad-hoc signed)
+        id: build
+        run: |
+          ccache --zero-stats
+          bash scripts/github_actions/package-macos.sh
+
+      - name: Compiler cache statistics
+        if: always() && steps.build.outcome != 'skipped'
+        run: ccache --show-stats || true
+
+      - name: Save compiler cache
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-macos-universal2-${{ github.sha }}
+
+      - name: Report architectures and signatures
+        run: |
+          set -euo pipefail
+          cd dist/staging
+          for bundle in OpenTune.app OpenTune.vst3 OpenTune.component; do
+            echo "== ${bundle}"
+            lipo -info "${bundle}/Contents/MacOS/OpenTune"
+            file "${bundle}/Contents/MacOS/OpenTune"
+            for lib in "${bundle}"/Contents/Frameworks/*.dylib; do
+              [ -e "${lib}" ] && lipo -info "${lib}"
+            done
+            codesign --display --verbose=2 "${bundle}" 2>&1 | grep -E '^(Identifier|Format|Signature|TeamIdentifier)=' || true
+            codesign --verify --deep --strict "${bundle}"
+            echo "models: $(ls "${bundle}/Contents/Resources/models" 2>/dev/null | tr '\n' ' ')"
+          done
+
+      - name: Assemble release files
+        run: |
+          set -euo pipefail
+          out="dist/release"
+          root="${out}/${ASSET_BASENAME}"
+          rm -rf "${out}"
+          mkdir -p "${root}"
+          # Copy the ad-hoc signed bundles with ditto so signatures and symlinks
+          # survive. The upstream .command installers are left out: they delete
+          # their own folder when they finish.
+          for item in OpenTune.app OpenTune.vst3 OpenTune.component; do
+            ditto "dist/staging/${item}" "${root}/${item}"
+          done
+          for doc in LICENSE NOTICE.txt NOTICE.zh-CN.txt STATEMENTS.txt; do
+            [ -f "dist/staging/${doc}" ] && cp "dist/staging/${doc}" "${root}/"
+          done
+          cp .github/macos/INSTALL-macOS.txt "${root}/INSTALL-macOS.txt"
+          printf 'commit %s\nbuilt %s\n' "${GITHUB_SHA}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "${root}/BUILD-INFO.txt"
+          ditto -c -k --sequesterRsrc --keepParent "${root}" "${out}/${ASSET_BASENAME}.zip"
+
+          shopt -s nullglob
+          pkgs=(dist/OpenTune-*-macOS-Universal2.pkg)
+          if [ "${#pkgs[@]}" -ne 1 ]; then
+            echo "Expected one PKG, found ${#pkgs[@]}" >&2
+            exit 1
+          fi
+          cp "${pkgs[0]}" "${out}/${ASSET_BASENAME}.pkg"
+          cp .github/macos/INSTALL-macOS.txt "${out}/INSTALL-macOS.txt"
+          rm -rf "${root}"
+          ls -la "${out}"
+          unzip -l "${out}/${ASSET_BASENAME}.zip" | grep -E 'MacOS/OpenTune$|\.onnx$|\.dylib$|INSTALL' || true
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET_BASENAME }}-${{ env.OPENTUNE_BUILD_LABEL }}
+          path: dist/release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Publish rolling prerelease
+        if: github.ref == 'refs/heads/multitrack'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="$(mktemp)"
+          cat > "${notes}" << EOF
+          Rolling unsigned macOS build of the \`multitrack\` branch, commit ${GITHUB_SHA}.
+          Replaced on every push. Universal2 (Apple Silicon + Intel), macOS 12.0 or newer.
+
+          - \`${ASSET_BASENAME}.pkg\`: installer for the app, VST3 and AU (system-wide plug-in folders).
+          - \`${ASSET_BASENAME}.zip\`: the same bundles for manual install.
+
+          The build is ad-hoc signed and not notarized, so macOS Gatekeeper blocks it until you
+          allow it. See INSTALL-macOS.txt.
+
+          Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+          assets=(dist/release/*)
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            # Move the tag to this commit and replace the assets in place, so the
+            # download URLs never change.
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
+              -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+            gh release edit "${RELEASE_TAG}" --prerelease --title "OpenTune multitrack (latest, unsigned macOS)" --notes-file "${notes}"
+            gh release upload "${RELEASE_TAG}" "${assets[@]}" --clobber
+          else
+            gh release create "${RELEASE_TAG}" "${assets[@]}" \
+              --target "${GITHUB_SHA}" \
+              --prerelease \
+              --title "OpenTune multitrack (latest, unsigned macOS)" \
+              --notes-file "${notes}"
+          fi
+          echo "Download: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${ASSET_BASENAME}.zip"
