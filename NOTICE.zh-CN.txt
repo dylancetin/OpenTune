@@ -95,3 +95,11 @@ TIGER 2.0        https://tigermeat.xyz
 
 FCPE 模型来自 CNChTu/FCPE 项目，基于 MIT License 提供。
 模型以 ONNX 导出文件形式分发；OpenTune 中的推理前端和解码器依据对应的 PitchNet 实现。
+
+
+--- PitchNet（ARA 轨道列表） ---
+
+Source/Plugin/AraTrackListPanel.{h,cpp} 以及 Source/Plugin/PluginEditor.cpp 中的 ARA 轨道枚举
+改编自 PitchNet（https://github.com/SessionLoops/PitchNet，提交 7fe05a4f：
+Source/UI/TrackListPanel.{h,cpp} 与 Source/Plugin/PluginEditor.cpp），版权所有 (C) PitchNet 贡献者，
+基于 GNU Affero General Public License v3.0 授权，与 OpenTune 相同。

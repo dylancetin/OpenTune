@@ -1114,6 +1114,9 @@ set(OPENTUNE_VST3_APP_SOURCES
     Source/Editor/EditorFactoryPlugin.cpp
     Source/Plugin/PluginEditor.cpp
     Source/Plugin/PluginEditor.h
+    Source/Plugin/AraTrackListModel.h
+    Source/Plugin/AraTrackListPanel.cpp
+    Source/Plugin/AraTrackListPanel.h
 )
 
 if(NOT OPENTUNE_IOS)
@@ -1125,6 +1128,9 @@ if(OPENTUNE_MACOS)
         Source/Editor/EditorFactoryPlugin.cpp
         Source/Plugin/PluginEditor.cpp
         Source/Plugin/PluginEditor.h
+        Source/Plugin/AraTrackListModel.h
+        Source/Plugin/AraTrackListPanel.cpp
+        Source/Plugin/AraTrackListPanel.h
     )
 endif()
 
@@ -2209,6 +2215,18 @@ if(OPENTUNE_BUILD_TESTS)
         target_compile_options(OpenTuneVisibleTrackCountTests PRIVATE /utf-8 /EHsc)
     endif()
     add_test(NAME VisibleTrackCountTests COMMAND OpenTuneVisibleTrackCountTests)
+
+    # ARA ghost-track list model: pins, placement roles/de-dup/order, revision signature.
+    # Header-only, standard library only.
+    add_executable(OpenTuneAraTrackListModelTests
+        Tests/AraTrackListModelTests.cpp
+    )
+    target_include_directories(OpenTuneAraTrackListModelTests
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+    if(MSVC)
+        target_compile_options(OpenTuneAraTrackListModelTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME AraTrackListModelTests COMMAND OpenTuneAraTrackListModelTests)
 
     # Demo-tour load gate: a not-yet-started open is not a failed open.
     add_executable(OpenTuneDemoTourGateTests
