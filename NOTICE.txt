@@ -98,3 +98,12 @@ TERMS OF REDISTRIBUTIONS:
 The FCPE model is from the CNChTu/FCPE project and is provided under the MIT License.
 The model is distributed as an ONNX export; its inference front-end and decoder in
 OpenTune are based on the corresponding PitchNet implementation.
+
+
+--- PitchNet (ARA track list) ---
+
+Source/Plugin/AraTrackListPanel.{h,cpp} and the ARA track enumeration in
+Source/Plugin/PluginEditor.cpp are adapted from PitchNet
+(https://github.com/SessionLoops/PitchNet, commit 7fe05a4f: Source/UI/TrackListPanel.{h,cpp}
+and Source/Plugin/PluginEditor.cpp), Copyright (C) PitchNet contributors, licensed under the
+GNU Affero General Public License v3.0, the same licence as OpenTune.

@@ -13,8 +13,10 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "Content/ContentKey.h"
@@ -39,6 +41,8 @@
 #include "Editor/OnboardingOverlayComponent.h"
 #include "Editor/AutoRenderOverlayComponent.h"
 #include "../Editor/RenderBadgeComponent.h"
+#include "Plugin/AraTrackListModel.h"
+#include "Plugin/AraTrackListPanel.h"
 
 namespace OpenTune::PluginUI {
 
@@ -121,6 +125,8 @@ public:
     void currentToolChanged(ToolId tool) override;
     void parameterTargetWillChange(PianoRollComponent::Listener::ParameterTargetChangePolicy policy) override;
     void parameterTargetDidChange() override;
+    void referencePlacementActivationRequested(const ContentKey& contentKey,
+                                               const juce::String& trackKey) override;
 
 private:
     struct PianoRollContentSync
@@ -183,6 +189,35 @@ private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void refreshAraPresentation();
     void syncOriginalF0Overlay();
+
+    // ---- ARA 轨道列表 / ghost tracks（全部在消息线程）----
+    class AraDocumentWatch;
+    struct AraTrackInfo
+    {
+        juce::ARARegionSequence* sequence{nullptr};
+        juce::String key;
+        juce::String name;
+        juce::Colour colour;
+        const char* colourSource{"none"};
+    };
+    /** 文档中存活的 region sequence，按宿主顺序；文档不可用时为空。 */
+    std::vector<AraTrackInfo> collectAraTracks() const;
+    juce::ARADocument* currentAraDocument() const;
+    bool isLiveAraRegion(const juce::ARAPlaybackRegion* region) const;
+    void ensureAraDocumentWatch();
+    void araSequenceWillBeRemoved(juce::ARARegionSequence* sequence);
+    void araRegionWillBeRemoved(juce::ARAPlaybackRegion* region);
+    /** 由（活动轨道 placements、钉选轨道）组装最终列表，并记录活动轨道。 */
+    std::vector<TimelineContentPlacement> buildAraPlacements(
+        std::vector<TimelineContentPlacement> activeTrackPlacements,
+        juce::ARARegionSequence* activeSequence);
+    void refreshAraTrackList();
+    void requestGhostTrackReads();
+    void syncGhostRevisions(const std::vector<TimelineContentPlacement>& placements);
+    void activateAraRegion(juce::ARAPlaybackRegion* region);
+    void activateAraTrackByKey(const juce::String& trackKey);
+    void setAraTrackPin(const juce::String& trackKey, AraTrackListModel::TrackPinState state);
+    AraTrackListModel::TrackAnalysisProgress analysisProgressFor(const juce::ARARegionSequence& sequence) const;
 #endif
     void syncPresentedContentRevisions(ContentKey key, const EditableContentSnapshot* snapshot);
     void showOriginalF0Failures(std::deque<OriginalF0FailureEvent> events);
@@ -224,6 +259,7 @@ private:
     TimelineOverviewComponent overviewStrip_;
     AutoRenderOverlayComponent autoRenderOverlay_;
     RenderBadgeComponent renderBadge_;
+    AraTrackListPanel trackListPanel_;
     std::unique_ptr<OnboardingOverlayComponent> onboardingOverlay_;
     OpenTuneTooltipWindow tooltipWindow_{ &contentRoot_, 600 };
 
@@ -273,8 +309,29 @@ private:
     // First-insert auto Read: run once for this view.
     bool autoReadAttempted_{false};
 
+    // 轨道列表侧栏：仅在绑定 ARA 且文档内多于一个 region sequence 时显示。
+    bool trackListAvailable_{false};
+    bool trackListCollapsed_{false};
+#if JucePlugin_Enable_ARA
+    // 会话内钉选，按 ARARegionSequence*（ARA2 sequence 没有持久 ID）；只做指针比较，
+    // 解引用前总是对照存活文档校验，文档监听在 sequence 移除时同步丢弃。
+    AraTrackListModel::TrackPinSet<const juce::ARARegionSequence*> trackPins_;
+    // 用户从轨道列表 / ghost 音符选定的编辑 region；为空时沿用宿主分配/选择（resolveContentScopeRegions）。
+    juce::ARAPlaybackRegion* editedRegionOverride_{nullptr};
+    // 本次呈现的活动轨道（只做比较，不解引用）。
+    const juce::ARARegionSequence* presentedActiveSequence_{nullptr};
+    // 已为 ghost 轨道请求过 Read 的内容：每个 key 每会话只自动请求一次，失败不重试。
+    std::set<ContentKey> ghostReadRequestedKeys_;
+    AraTrackListModel::ContentRevisionTracker ghostRevisionTracker_;
+    std::unique_ptr<AraDocumentWatch> araDocumentWatch_;
+    bool araDocumentDestroyed_{false};
+    juce::String lastTrackListLogSignature_;
+#endif
+
     static constexpr int TOP_BAR_HEIGHT = 88;
     static constexpr int PARAMETER_PANEL_WIDTH = 240;
+    // 轨道列表展开后钢琴卷帘至少保留的宽度；不足时自动折叠（不改用户选择）。
+    static constexpr int kMinPianoRollWidthWithTrackList = 380;
     static constexpr int OVERVIEW_STRIP_HEIGHT = 60;
     static constexpr int kHeartbeatHz = 30;
 
