@@ -216,6 +216,8 @@ public:
     bool isTrackShownInNoteEditor(int trackId) const;
     bool setTrackEditableInNoteEditor(int trackId, bool editable);
     bool isTrackEditableInNoteEditor(int trackId) const;
+    /** 轨道复制：把源轨的两个音符编辑器标志一次写锁拷到目标轨。 */
+    bool copyTrackNoteEditorFlags(int sourceTrackId, int targetTrackId);
     /** 一次读锁取全部轨道的编辑器视图（id、颜色、标志、非 retired placement）。
      *  onlyFlagged=true 时只返回 showInNoteEditor 的轨道（含 alwaysIncludeTrackId，若有效）。 */
     std::vector<NoteEditorTrackView> getNoteEditorTrackViews(bool onlyFlagged = false,

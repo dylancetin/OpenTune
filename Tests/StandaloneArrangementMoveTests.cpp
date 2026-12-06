@@ -1,6 +1,7 @@
 #include "../Source/StandaloneArrangement.h"
 #include "../Source/PluginProcessor.h"
 #include "../Source/Utils/PlacementActions.h"
+#include "../Source/Utils/ProjectPersistence.h"
 #include "../Source/Utils/UndoManager.h"
 
 #include <algorithm>
@@ -1194,9 +1195,160 @@ bool testNoteBasedCorrectionDraftTransaction()
 
 } // namespace
 
+
+// 音符编辑器多轨显示标志：设置语义、bulk 读取、删除上移、复制、clear
+bool testNoteEditorFlagsSurviveTrackShiftAndDuplicate()
+{
+    StandaloneArrangement arrangement;
+    std::vector<uint64_t> placementIds;
+    for (int trackId = 0; trackId < 4; ++trackId) {
+        auto placement = makePlacement(static_cast<uint64_t>(100 + trackId), 1.0 + trackId);
+        if (!expect(arrangement.insertPlacement(trackId, placement), "insert test placement"))
+            return false;
+        placementIds.push_back(placement.placementId);
+    }
+    auto extra = makePlacement(200, 10.0);
+    if (!expect(arrangement.insertPlacement(2, extra), "insert extra placement")
+        || !expect(arrangement.retirePlacement(2, extra.placementId), "retire extra placement"))
+        return false;
+
+    if (!expect(!arrangement.isTrackShownInNoteEditor(0) && !arrangement.isTrackEditableInNoteEditor(0),
+                "note editor flags default to false"))
+        return false;
+
+    arrangement.setTrackShowInNoteEditor(2, true);
+    arrangement.setTrackEditableInNoteEditor(3, true);
+    if (!expect(arrangement.isTrackShownInNoteEditor(3), "editable implies shown"))
+        return false;
+    arrangement.setTrackShowInNoteEditor(3, false);
+    if (!expect(!arrangement.isTrackEditableInNoteEditor(3), "hiding a track clears editable"))
+        return false;
+    arrangement.setTrackEditableInNoteEditor(3, true);
+    if (!expect(!arrangement.setTrackShowInNoteEditor(StandaloneArrangement::kTrackCount, true),
+                "out-of-range track is rejected"))
+        return false;
+
+    const auto flagged = arrangement.getNoteEditorTrackViews(true);
+    if (!expect(flagged.size() == 2 && flagged[0].trackId == 2 && flagged[1].trackId == 3,
+                "bulk accessor returns only flagged tracks in order"))
+        return false;
+    if (!expect(flagged[0].showInNoteEditor && !flagged[0].editableInNoteEditor
+                    && flagged[1].showInNoteEditor && flagged[1].editableInNoteEditor,
+                "bulk accessor reports both flags"))
+        return false;
+    if (!expect(flagged[0].placements.size() == 1 && flagged[0].placements[0].placementId == placementIds[2],
+                "bulk accessor skips retired placements"))
+        return false;
+    if (!expect(flagged[0].colour == arrangement.getTrackColour(2)
+                    && flagged[0].identity == arrangement.getTrackIdentity(2),
+                "bulk accessor reports colour and identity"))
+        return false;
+    const auto withActive = arrangement.getNoteEditorTrackViews(true, 0);
+    if (!expect(withActive.size() == 3 && withActive[0].trackId == 0 && !withActive[0].showInNoteEditor,
+                "bulk accessor can include the active track"))
+        return false;
+    if (!expect(arrangement.getNoteEditorTrackViews().size() == static_cast<std::size_t>(StandaloneArrangement::kTrackCount),
+                "unfiltered bulk accessor returns every slot"))
+        return false;
+
+    // 删除轨道 1：后续轨道上移，标志跟随，空出的最后可见槽位清零
+    if (!expect(arrangement.removeTrackAndShift(1, 4), "remove track 1"))
+        return false;
+    if (!expect(arrangement.isTrackShownInNoteEditor(1) && !arrangement.isTrackEditableInNoteEditor(1)
+                    && arrangement.isTrackShownInNoteEditor(2) && arrangement.isTrackEditableInNoteEditor(2)
+                    && !arrangement.isTrackShownInNoteEditor(3) && !arrangement.isTrackEditableInNoteEditor(3),
+                "note editor flags follow the shifted tracks"))
+        return false;
+
+    // 复制轨道：标志拷贝到目标槽位
+    if (!expect(arrangement.copyTrackNoteEditorFlags(2, 3), "copy note editor flags")
+        || !expect(arrangement.isTrackShownInNoteEditor(3) && arrangement.isTrackEditableInNoteEditor(3),
+                   "duplicate copies the note editor flags"))
+        return false;
+    if (!expect(arrangement.copyTrackNoteEditorFlags(0, 3)
+                    && !arrangement.isTrackShownInNoteEditor(3) && !arrangement.isTrackEditableInNoteEditor(3),
+                "copying an unflagged track clears the target flags"))
+        return false;
+
+    arrangement.clear();
+    for (int trackId = 0; trackId < StandaloneArrangement::kTrackCount; ++trackId)
+        if (!expect(!arrangement.isTrackShownInNoteEditor(trackId) && !arrangement.isTrackEditableInNoteEditor(trackId),
+                    "clear resets note editor flags"))
+            return false;
+    return true;
+}
+
+// 工程持久化：可选 showInEditor/editableInEditor，不升格式版本；旧工程（无属性）读为 false
+bool testNoteEditorFlagsPersistWithoutFormatBump()
+{
+    using OpenTune::ProjectPersistence;
+    using OpenTune::ProjectSnapshot;
+    using OpenTune::ProjectTrackEntry;
+
+    ProjectSnapshot snapshot;
+    for (int trackId = 0; trackId < 3; ++trackId) {
+        ProjectTrackEntry track;
+        track.trackId = trackId;
+        track.colour = juce::Colour(0xFF336699);
+        snapshot.tracks.push_back(track);
+    }
+    snapshot.tracks[1].showInEditor = true;
+    snapshot.tracks[2].showInEditor = true;
+    snapshot.tracks[2].editableInEditor = true;
+
+    ProjectPersistence persistence;
+    const auto tree = persistence.toValueTree(snapshot);
+    if (!expect(static_cast<int>(tree.getProperty(ProjectPersistence::kProjectFormatVersionAttr))
+                    == ProjectPersistence::kCurrentProjectFormatVersion,
+                "note editor flags must not bump the project format version"))
+        return false;
+    const auto tracksNode = tree.getChildWithName("Tracks");
+    if (!expect(tracksNode.getNumChildren() == 3
+                    && !tracksNode.getChild(0).hasProperty("showInEditor")
+                    && !tracksNode.getChild(0).hasProperty("editableInEditor"),
+                "unflagged tracks write no note editor properties"))
+        return false;
+
+    const auto loaded = persistence.fromValueTree(tree);
+    if (!expect(loaded.ok(), "round trip loads"))
+        return false;
+    const auto& tracks = loaded.value().tracks;
+    if (!expect(tracks.size() == 3
+                    && !tracks[0].showInEditor && !tracks[0].editableInEditor
+                    && tracks[1].showInEditor && !tracks[1].editableInEditor
+                    && tracks[2].showInEditor && tracks[2].editableInEditor,
+                "note editor flags round-trip"))
+        return false;
+
+    // 旧工程：Track 节点没有这两个属性
+    auto legacy = tree.createCopy();
+    auto legacyTracks = legacy.getChildWithName("Tracks");
+    for (int i = 0; i < legacyTracks.getNumChildren(); ++i) {
+        auto node = legacyTracks.getChild(i);
+        node.removeProperty("showInEditor", nullptr);
+        node.removeProperty("editableInEditor", nullptr);
+    }
+    const auto legacyLoaded = persistence.fromValueTree(legacy);
+    if (!expect(legacyLoaded.ok(), "legacy project loads"))
+        return false;
+    for (const auto& track : legacyLoaded.value().tracks)
+        if (!expect(!track.showInEditor && !track.editableInEditor, "legacy tracks load with flags off"))
+            return false;
+
+    // editableInEditor 单独出现（手写文件）也隐含 showInEditor
+    auto editableOnly = legacy.createCopy();
+    editableOnly.getChildWithName("Tracks").getChild(0).setProperty("editableInEditor", 1, nullptr);
+    const auto editableLoaded = persistence.fromValueTree(editableOnly);
+    return expect(editableLoaded.ok() && editableLoaded.value().tracks[0].showInEditor
+                      && editableLoaded.value().tracks[0].editableInEditor,
+                  "editableInEditor implies showInEditor on load");
+}
+
 int main()
 {
     bool passed = testAppliedMovePublishesOnce()
+        && testNoteEditorFlagsSurviveTrackShiftAndDuplicate()
+        && testNoteEditorFlagsPersistWithoutFormatBump()
         && testRejectedMoveIsAtomic()
         && testUnchangedMoveDoesNotPublish()
         && testMoveRevealsTheTargetTrack()

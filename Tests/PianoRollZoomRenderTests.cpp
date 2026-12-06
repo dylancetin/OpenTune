@@ -178,6 +178,17 @@ struct PianoRollComponentTestProbe
     {
         roll.rasterizeContent(items, logical, physical);
     }
+    // ── ghost（Reference）placement 验收 ──
+    static juce::Image contentSurface(const PianoRollComponent& roll) { return roll.contentSurface_; }
+    static void mouseDown(PianoRollComponent& roll, const juce::MouseEvent& e) { roll.mouseDown(e); }
+    static void mouseUp(PianoRollComponent& roll, const juce::MouseEvent& e) { roll.mouseUp(e); }
+    static bool editedPlacementIsReference(const PianoRollComponent& roll)
+    {
+        const auto* placement = roll.findEditedPlacement();
+        return placement != nullptr && placement->role == PlacementRole::Reference;
+    }
+    static std::size_t placementCount(const PianoRollComponent& roll) { return roll.timelineContentPlacements_.size(); }
+
     // 经生产 drawContent 真实绘制一遍内容层，只取 strokePath 传入的 F0 中心线路径。
     static std::vector<juce::Path> captureF0Strokes(PianoRollComponent& roll,
                                                     const PianoRollRenderer::ContentRenderItems& items,
@@ -968,6 +979,217 @@ bool verifyWaveformPreheatColumnEndpoints()
     return true;
 }
 
+
+// ============================================================================
+// ghost（Reference）placement：绘制、F0 跳过、不成为编辑目标、点击激活
+// ============================================================================
+
+std::shared_ptr<const EditableContentSnapshot> makeReferenceSnapshot(const EditableContentSnapshot& active)
+{
+    // 与活动内容同时间、不同音高：音符 330 Hz，F0 660 Hz（远离活动 F0 440 Hz 与活动音符 220 Hz）
+    auto snapshot = std::make_shared<EditableContentSnapshot>(active);
+    for (auto& note : snapshot->notes)
+        note.pitch = note.originalPitch = 330.0f;
+    const auto& source = *active.pitchCurve;
+    std::vector<float> f0(source.getOriginalF0().size(), 0.0f);
+    std::vector<float> energy(f0.size(), 0.0f);
+    const double framesPerSecond = source.getSampleRate() / static_cast<double>(source.getHopSize());
+    for (const auto& note : snapshot->notes)
+        for (int i = static_cast<int>(note.startTime * framesPerSecond);
+             i < static_cast<int>(note.endTime * framesPerSecond) && i < static_cast<int>(f0.size()); ++i) {
+            f0[static_cast<std::size_t>(i)] = 660.0f;
+            energy[static_cast<std::size_t>(i)] = 0.75f;
+        }
+    snapshot->pitchCurve = std::make_shared<const PitchCurveSnapshot>(
+        std::move(f0), std::move(energy), std::vector<PitchCorrectionSegment>{},
+        source.getHopSize(), source.getSampleRate());
+    return snapshot;
+}
+
+float meanAlpha(const juce::Image& layer, juce::Rectangle<int> region)
+{
+    const auto area = region.getIntersection(layer.getBounds());
+    if (area.isEmpty())
+        return 0.0f;
+    juce::Image::BitmapData pixels(layer, juce::Image::BitmapData::readOnly);
+    double sum = 0.0;
+    for (int y = area.getY(); y < area.getBottom(); ++y)
+        for (int x = area.getX(); x < area.getRight(); ++x)
+            sum += pixels.getPixelColour(x, y).getFloatAlpha();
+    return static_cast<float>(sum / static_cast<double>(area.getWidth() * area.getHeight()));
+}
+
+juce::MouseEvent makeLeftClick(PianoRollComponent& roll, juce::Point<int> position)
+{
+    const auto now = juce::Time::getCurrentTime();
+    const auto pos = position.toFloat();
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos,
+                            juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                            juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                            juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                            juce::MouseInputSource::defaultTiltY, &roll, &roll, now, pos, now, 1, false);
+}
+
+struct ActivationRecorder : PianoRollComponent::Listener
+{
+    bool playheadPositionChangeRequested(double) override { return false; }
+    void playPauseToggleRequested() override {}
+    void stopPlaybackRequested() override {}
+    void referencePlacementActivationRequested(const ContentKey& key, const juce::String& trackKey) override
+    {
+        keys.push_back(key);
+        trackKeys.push_back(trackKey);
+    }
+    std::vector<ContentKey> keys;
+    std::vector<juce::String> trackKeys;
+};
+
+bool verifyReferencePlacements(const std::shared_ptr<const EditableContentSnapshot>& activeSnapshot)
+{
+    const auto check = [](bool ok, const char* message) {
+        if (!ok)
+            std::fprintf(stderr, "reference placements: %s\n", message);
+        return ok;
+    };
+
+    const auto referenceSnapshot = makeReferenceSnapshot(*activeSnapshot);
+    const ContentKey activeKey{DomainKind::StandaloneClip, 1};
+    const ContentKey referenceKey{DomainKind::StandaloneClip, 2};
+    constexpr ContentTimelineProjection projection{2.0, 48.0, 0.0, 48.0};
+    const juce::Colour referenceColour(0xFF20C060);
+
+    PlayHeadState playhead;
+    UndoManager undo;
+    PianoRollComponent roll(playhead, undo, {}, false);
+    roll.setSize(1000, 600);
+    roll.setAudioEditingScheme(AudioEditingScheme::Scheme::CorrectedF0Primary);
+    roll.setShowWaveform(false);
+    roll.setShowPianoKeyboard(true);
+    roll.setReadContentSnapshot([=](ContentKey requested) -> std::shared_ptr<const EditableContentSnapshot> {
+        if (requested == activeKey) return activeSnapshot;
+        if (requested == referenceKey) return referenceSnapshot;
+        return nullptr;
+    });
+    roll.setEditedContentAndProjection(activeKey, activeSnapshot->pitchCurve, activeSnapshot->audioBuffer,
+                                       activeSnapshot->audioSampleRate, projection);
+    ActivationRecorder recorder;
+    roll.addListener(&recorder);
+
+    auto view = roll.viewportState();
+    view.camera.visibleStartSeconds = 15.0;
+    view.camera.pixelsPerSecond = 100.0;
+    view.pixelsPerSemitone = 12.0f;
+    view.verticalScrollOffset = 300.0f;
+    roll.restoreViewportState(view);
+
+    // 区域：音符 [14,18)s 源时间 → 时间线 [16,20)s；取音符内部（避开描边）
+    const auto noteRect = [&](float frequency) {
+        const auto mapper = Probe::viewMapper(roll);
+        const int x1 = mapper.timeToX(16.0 + 0.5);
+        const int x2 = mapper.timeToX(16.0 + 3.5);
+        const int y = Probe::rulerTop(roll) + juce::roundToInt(mapper.freqToY(frequency));
+        return juce::Rectangle<int>(x1, y - 3, x2 - x1, 6);
+    };
+    const auto curveRect = [&](float frequency) {
+        const auto mapper = Probe::viewMapper(roll);
+        const int x1 = mapper.timeToX(16.0 + 0.5);
+        const int x2 = mapper.timeToX(16.0 + 3.5);
+        const int y = Probe::rulerTop(roll) + juce::roundToInt(mapper.freqToY(frequency));
+        return juce::Rectangle<int>(x1, y - 2, x2 - x1, 5);
+    };
+
+    // 基线：无 ghost 时只有活动 placement，参考音符位置没有墨迹
+    Probe::capture(roll, 1.0f);
+    if (!check(Probe::placementCount(roll) == 1, "single-track baseline should hold one placement"))
+        return false;
+    if (!check(meanAlpha(Probe::contentSurface(roll), noteRect(330.0f)) == 0.0f,
+               "no ink at the reference notes before a reference is installed"))
+        return false;
+    const auto baselineViewport = roll.viewportState();
+
+    TimelineContentPlacement reference;
+    reference.contentKey = referenceKey;
+    reference.projection = projection;
+    reference.displayColour = referenceColour;
+    reference.role = PlacementRole::Reference;
+    reference.trackKey = "1";
+    // 与编辑 key 相同的 ghost 必须被去重
+    TimelineContentPlacement duplicateOfActive = reference;
+    duplicateOfActive.contentKey = activeKey;
+    duplicateOfActive.trackKey = "3";
+    roll.setDerivedReferencePlacements({reference, duplicateOfActive});
+    if (!check(Probe::placementCount(roll) == 2, "ghost with the edited key must be de-duplicated"))
+        return false;
+    if (!check(roll.viewportState() == baselineViewport, "installing ghosts must not move the camera"))
+        return false;
+
+    Probe::capture(roll, 1.0f);
+    const auto surface = Probe::contentSurface(roll);
+    const float referenceInk = meanAlpha(surface, noteRect(330.0f));
+    const float activeInk = meanAlpha(surface, noteRect(220.0f));
+    if (!check(referenceInk > 0.05f, "reference notes must draw ink"))
+        return false;
+    if (!check(referenceInk < activeInk, "reference ink must be fainter than active ink"))
+        return false;
+    if (!check(meanAlpha(surface, curveRect(440.0f)) > 0.0f, "active F0 must still be drawn"))
+        return false;
+    if (!check(meanAlpha(surface, curveRect(660.0f)) == 0.0f, "reference F0 must not be drawn by default"))
+        return false;
+
+    // 可选偏好：细淡 ghost F0
+    roll.setShowReferencePitchCurves(true);
+    Probe::capture(roll, 1.0f);
+    if (!check(meanAlpha(Probe::contentSurface(roll), curveRect(660.0f)) > 0.0f,
+               "reference F0 must be drawn when the preference is on"))
+        return false;
+    roll.setShowReferencePitchCurves(false);
+
+    // 点击 ghost 音符：只发激活请求，卷帘自身的编辑目标不变
+    const auto ghostCentre = noteRect(330.0f).getCentre();
+    Probe::mouseDown(roll, makeLeftClick(roll, ghostCentre));
+    Probe::mouseUp(roll, makeLeftClick(roll, ghostCentre));
+    if (!check(recorder.keys.size() == 1 && recorder.keys.front() == referenceKey
+                   && recorder.trackKeys.front() == "1",
+               "a click on a ghost note must request activation of its track"))
+        return false;
+    if (!check(roll.editedContentKey() == activeKey, "a ghost click must not change the edited content"))
+        return false;
+
+    // Editable（phase 1）：同样作为激活请求处理，绘制不比 Active 更淡于 Reference
+    reference.role = PlacementRole::Editable;
+    reference.trackKey = "2";
+    roll.setDerivedReferencePlacements({reference});
+    Probe::capture(roll, 1.0f);
+    const float editableInk = meanAlpha(Probe::contentSurface(roll), noteRect(330.0f));
+    if (!check(editableInk > referenceInk, "editable placements draw stronger than references"))
+        return false;
+    Probe::mouseDown(roll, makeLeftClick(roll, ghostCentre));
+    Probe::mouseUp(roll, makeLeftClick(roll, ghostCentre));
+    if (!check(recorder.keys.size() == 2 && recorder.trackKeys.back() == "2",
+               "a click on a non-primary editable note must request activation"))
+        return false;
+
+    // 移除全部 ghost：回到单轨
+    roll.setDerivedReferencePlacements({});
+    if (!check(Probe::placementCount(roll) == 1, "removing ghosts returns to the single placement"))
+        return false;
+
+    // 显式契约：Reference 即使 key 被设为编辑 key 也不会成为编辑 placement
+    TimelineContentPlacement active;
+    active.contentKey = activeKey;
+    active.projection = projection;
+    reference.role = PlacementRole::Reference;
+    roll.setTimelineContentPlacements({reference, active});
+    roll.setEditedContent(referenceKey, referenceSnapshot->pitchCurve, referenceSnapshot->audioBuffer,
+                          referenceSnapshot->audioSampleRate);
+    if (!check(!roll.activeContentProjection().isValid() && !Probe::editedPlacementIsReference(roll),
+               "a reference placement must never become the edited placement"))
+        return false;
+
+    roll.removeListener(&recorder);
+    return true;
+}
+
 } // namespace
 
 int main()
@@ -992,7 +1214,10 @@ int main()
         std::fprintf(stderr, "waveform preheat column endpoints mismatch the renderer\n");
         return 1;
     }
+    if (!verifyReferencePlacements(snapshot))
+        return 1;
     std::puts("PianoRollZoomRenderTests passed (zoom gestures plus F0 cross-camera geometry and strips, "
-              "OpenTune and OpenDyne, 1x and 1.25x; preheat debt timing; preheat column endpoints).");
+              "OpenTune and OpenDyne, 1x and 1.25x; preheat debt timing; preheat column endpoints; "
+              "reference placements).");
     return 0;
 }

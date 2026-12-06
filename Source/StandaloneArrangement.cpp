@@ -1369,6 +1369,19 @@ bool StandaloneArrangement::isTrackEditableInNoteEditor(int trackId) const
     return tracks_[static_cast<size_t>(trackId)].editableInNoteEditor;
 }
 
+bool StandaloneArrangement::copyTrackNoteEditorFlags(int sourceTrackId, int targetTrackId)
+{
+    if (!isValidTrackId(sourceTrackId) || !isValidTrackId(targetTrackId))
+        return false;
+
+    const juce::ScopedWriteLock lock(stateLock_);
+    const auto& source = tracks_[static_cast<size_t>(sourceTrackId)];
+    auto& target = tracks_[static_cast<size_t>(targetTrackId)];
+    target.showInNoteEditor = source.showInNoteEditor;
+    target.editableInNoteEditor = source.editableInNoteEditor;
+    return true;
+}
+
 std::vector<StandaloneArrangement::NoteEditorTrackView> StandaloneArrangement::getNoteEditorTrackViews(
     bool onlyFlagged, int alwaysIncludeTrackId) const
 {

@@ -4280,9 +4280,8 @@ ControlTrackCommandResult OpenTuneAudioProcessorEditor::duplicateTrack(int track
     arrangement->setTrackSolo(targetSlot, arrangement->isTrackSolo(trackId));
     arrangement->setTrackVolume(targetSlot, arrangement->getTrackVolume(trackId));
     arrangement->setTrackColour(targetSlot, arrangement->getTrackColour(trackId));
-    // 音符编辑器显示标志随轨道一起复制（与 mute/solo/颜色一致）；先 show 再 editable
-    arrangement->setTrackShowInNoteEditor(targetSlot, arrangement->isTrackShownInNoteEditor(trackId));
-    arrangement->setTrackEditableInNoteEditor(targetSlot, arrangement->isTrackEditableInNoteEditor(trackId));
+    // 音符编辑器显示标志随轨道一起复制（与 mute/solo/颜色一致）
+    arrangement->copyTrackNoteEditorFlags(trackId, targetSlot);
 
     for (std::size_t index = 0; index < sourcePlacements.size(); ++index) {
         auto placement = sourcePlacements[index];
