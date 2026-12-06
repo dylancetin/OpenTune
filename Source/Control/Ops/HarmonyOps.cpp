@@ -830,14 +830,8 @@ Result<JsonValue> runQuantize(ControlOpContext& context, const QuantizeParams& p
         grid = TimingQuantizeGrid::referenceStarts(starts, params.maxDistanceSec);
         referencesWire = references.value().wire;
     } else {
-        const auto snap = processor.getSnapSettings();
-        auto division = HarmonyGridDivision::Sixteenth;
-        if (params.division)
-            division = *params.division;
-        else if (snap.mode == SnapSettings::Mode::Bar)
-            division = HarmonyGridDivision::Bar;
-        else if (snap.mode == SnapSettings::Mode::Second)
-            division = HarmonyGridDivision::Second;
+        const auto division = params.division ? *params.division
+                                              : harmonyGridDivisionForSnap(processor.getSnapSettings());
         grid = TimingQuantizeGrid::secondsGrid(harmonyGridStepSeconds(division, processor.getBpm()), 0.0,
                                                params.maxDistanceSec);
     }

@@ -7364,12 +7364,7 @@ HarmonyActions::Context PianoRollComponent::buildHarmonyContext()
         if (processor_ == nullptr)
             return 0.0;
         // The project grid at the snap division (Beat = 1/16, Bar, Second); 1/16 when snap is off.
-        const auto snap = processor_->getSnapSettings();
-        auto division = HarmonyTools::HarmonyGridDivision::Sixteenth;
-        if (snap.mode == SnapSettings::Mode::Bar)
-            division = HarmonyTools::HarmonyGridDivision::Bar;
-        else if (snap.mode == SnapSettings::Mode::Second)
-            division = HarmonyTools::HarmonyGridDivision::Second;
+        const auto division = HarmonyTools::harmonyGridDivisionForSnap(processor_->getSnapSettings());
         return HarmonyTools::harmonyGridStepSeconds(division, processor_->getBpm());
     };
     context.applyCommittedNotes = [this](const ContentCommitSnapshot& committed) {

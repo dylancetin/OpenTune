@@ -241,4 +241,17 @@ enum class HarmonyGridDivision : std::uint8_t { Sixteenth, Bar, Second };
     (TimeCoordinate::sixteenthNoteSecondsFor / wholeNoteSecondsFor / 1 s). 0 for bpm <= 0. */
 double harmonyGridStepSeconds(HarmonyGridDivision division, double bpm) noexcept;
 
+/** The division of the project snap setting (SnapSettings): Bar / Second when snap is active in
+    that mode, otherwise 1/16 - also when snap is off, whatever mode it remembers. A template so
+    this header does not pull in AppPreferences.h. */
+template <typename Snap>
+HarmonyGridDivision harmonyGridDivisionForSnap(const Snap& snap) noexcept
+{
+    if (snap.isActive() && snap.mode == Snap::Mode::Bar)
+        return HarmonyGridDivision::Bar;
+    if (snap.isActive() && snap.mode == Snap::Mode::Second)
+        return HarmonyGridDivision::Second;
+    return HarmonyGridDivision::Sixteenth;
+}
+
 } // namespace OpenTune::HarmonyTools
