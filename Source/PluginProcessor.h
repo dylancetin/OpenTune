@@ -796,6 +796,17 @@ private:
 public:
 
     std::shared_ptr<ContentEditCommands> getContentCommands() const { return contentCommands_; }
+    // The commands an undo action for this content must capture. ARA keys while
+    // bound: the document-scoped commands of the OpenTuneDocumentController (they
+    // never hold this processor, so an action outlives the instance that issued it).
+    // Everything else: getContentCommands().
+    std::shared_ptr<ContentEditCommands> undoCommandsFor(ContentKey key) const;
+
+    // Edit batch (message thread, nestable): see ContentEditCommands::beginContentEditBatch().
+    // Standalone coalesces the arrangement playback snapshot rebuild; ARA coalesces
+    // the document publication. The outermost end emits each once.
+    void beginContentEditBatch();
+    void endContentEditBatch();
 
     // Local edits carry their precise ranges; full mutations rebuild all content.
     // 秒域 local-mutation helper：保持现有 ARA/非 ARA 单一 Stage1 调度；
@@ -1133,7 +1144,10 @@ public:
     AppPreferences& getAppPreferences() noexcept;
     const AppPreferences& getAppPreferences() const noexcept;
 
-    UndoManager& getUndoManager() { return undoManager_; }
+    // The edit history. Standalone and capture: one per processor. Bound to ARA:
+    // the document controller's history, shared by every instance of the document
+    // (same pattern as getPlayHeadState()).
+    UndoManager& getUndoManager();
     PianoKeyAudition& getPianoKeyAudition() { return pianoKeyAudition_; }
     NoteAudition& getNoteAudition() { return *noteAudition_; }
     /** Message-thread terminal render notification (complete/failure/cancel). */
@@ -1181,6 +1195,13 @@ private:
     void settleStandaloneHistory();
 #endif
     UndoManager undoManager_;
+    int contentEditBatchDepth_{0};
+    bool contentEditBatchSnapshotRefreshPending_{false};
+#if JucePlugin_Enable_ARA
+    // The document controller whose batch this processor opened (paired end).
+    OpenTuneDocumentController* contentEditBatchDocument_{nullptr};
+    bool registeredDocumentCommands_{false};
+#endif
     PianoKeyAudition pianoKeyAudition_;
     std::shared_ptr<NoteAudition> noteAudition_ = std::make_shared<NoteAudition>();
     NotePitchAudition notePitchAudition_;

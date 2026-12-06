@@ -126,6 +126,8 @@ public:
     // The id of the entry that holds action, or 0 when the action is not in the history.
     std::uint64_t entryIdOf(const UndoAction* action) const;
     int size() const { return static_cast<int>(actions_.size()); }
+    // True while undo()/redo() runs an action; addAction()/addActions() refuse entries meanwhile.
+    bool isPerformingUndoRedo() const noexcept { return isPerformingUndoRedo_; }
     int cursor() const { return cursor_; }
     void clearRedo();
 

@@ -257,6 +257,7 @@ void OpenTuneDocumentController::willDestroyDocument(juce::ARADocument*)
     if (renderTerminalRelay_ != nullptr)
         renderTerminalRelay_->clear();
     revokeDocumentF0();
+    documentUndoManager_.clear();
     transportRelay_->alive.store(false, std::memory_order_release);
 #if JUCE_MAC
     if (auto timer = std::exchange(transportRelay_->pendingFlush, nullptr))
@@ -588,6 +589,10 @@ void OpenTuneDocumentController::willDestroyAudioModification(juce::ARAAudioModi
         + modification.persistentId.quoted() + " reason=Orphaned");
     revokeF0Reception(modification);
     removeCRSArtifactsForModification(modification);
+    // Document-scoped undo: entries that would replay onto this content are pruned
+    // (a composite entry spanning several contents goes as a whole).
+    if (const auto key = modification.contentKey(); key.isValid())
+        documentUndoManager_.pruneActionsDependingOnContents({key});
 
     // The host has already destroyed the associated playback regions.
     // Keep the persistent ID to ContentKey mapping for a future wrapper.
@@ -1240,6 +1245,34 @@ OpenTuneDocumentController::makeProjection(const PlaybackRegion& placement) cons
     return projection;
 }
 
+void OpenTuneDocumentController::registerContentCommands(const void* owner,
+                                                         std::shared_ptr<ContentEditCommands> commands)
+{
+    jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
+    documentContentCommands_->registerDelegate(owner, std::move(commands));
+}
+
+void OpenTuneDocumentController::unregisterContentCommands(const void* owner)
+{
+    jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
+    documentContentCommands_->unregisterDelegate(owner);
+}
+
+void OpenTuneDocumentController::beginEditBatch() noexcept
+{
+    ++editBatchDepth_;
+}
+
+void OpenTuneDocumentController::endEditBatch()
+{
+    jassert(editBatchDepth_ > 0);
+    if (editBatchDepth_ <= 0 || --editBatchDepth_ > 0)
+        return;
+    if (!std::exchange(editBatchPublishPending_, false))
+        return;
+    publishDocumentChanges(std::exchange(editBatchRefreshRenderPlansPending_, false));
+}
+
 void OpenTuneDocumentController::publishDocumentChanges(bool refreshRenderPlans)
 {
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
@@ -1247,6 +1280,14 @@ void OpenTuneDocumentController::publishDocumentChanges(bool refreshRenderPlans)
     // transaction end publishes the final state once.
     if (editingTransaction_)
         return;
+    // Inside an edit batch (one multi-content commit) the publication runs once
+    // at the batch end, with a render-plan refresh if any call asked for one.
+    if (editBatchDepth_ > 0)
+    {
+        editBatchPublishPending_ = true;
+        editBatchRefreshRenderPlansPending_ = editBatchRefreshRenderPlansPending_ || refreshRenderPlans;
+        return;
+    }
 
     presentationChanges_.sendChangeMessage();
     if (refreshRenderPlans)

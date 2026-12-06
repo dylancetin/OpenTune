@@ -959,6 +959,8 @@ set(OPENTUNE_COMMON_SOURCES
         Source/Utils/SelectedNoteEqEdit.h
         Source/Utils/SelectedNoteDeleteEdit.cpp
         Source/Utils/SelectedNoteDeleteEdit.h
+        Source/Utils/MultiContentNoteEdit.cpp
+        Source/Utils/MultiContentNoteEdit.h
         Source/Utils/PasteTopologyEdit.cpp
         Source/Utils/PasteTopologyEdit.h
         Source/Utils/ScissorsTopologyEdit.cpp
@@ -1010,6 +1012,10 @@ set(OPENTUNE_COMMON_SOURCES
         # attached to exactly one SharedCode target below)
         Source/Content/ContentKey.h
         Source/Content/ContentEditCommands.cpp
+        Source/Content/MultiContentCommit.cpp
+        Source/Content/MultiContentCommit.h
+        Source/Content/RoutedContentEditCommands.cpp
+        Source/Content/RoutedContentEditCommands.h
         Source/Content/DomainContentOwner.h
         Source/Content/AnalysisState.h
         Source/Content/ContentState.h
@@ -2139,6 +2145,21 @@ if(OPENTUNE_BUILD_TESTS)
     endif()
     add_test(NAME SelectedNoteDeleteEditTests COMMAND OpenTuneSelectedNoteDeleteEditTests)
 
+    add_executable(OpenTuneMultiContentNoteEditTests
+        Tests/MultiContentNoteEditTests.cpp
+    )
+    target_include_directories(OpenTuneMultiContentNoteEditTests
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+    target_link_libraries(OpenTuneMultiContentNoteEditTests PRIVATE
+        OpenTune
+        juce::juce_audio_basics
+        juce::juce_core
+    )
+    if(MSVC)
+        target_compile_options(OpenTuneMultiContentNoteEditTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME MultiContentNoteEditTests COMMAND OpenTuneMultiContentNoteEditTests)
+
     add_executable(OpenTunePasteTopologyEditTests
         Tests/PasteTopologyEditTests.cpp
     )
@@ -2233,6 +2254,29 @@ if(OPENTUNE_BUILD_TESTS)
         target_compile_options(OpenTuneManualCorrectionEditTests PRIVATE /utf-8 /EHsc)
     endif()
     add_test(NAME ManualCorrectionEditTests COMMAND OpenTuneManualCorrectionEditTests)
+
+    add_executable(OpenTuneMultiContentProcessorEditTests
+        Tests/MultiContentProcessorEditTests.cpp
+        Tests/HeadlessEditorFactory.cpp
+    )
+    target_include_directories(OpenTuneMultiContentProcessorEditTests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/Source
+            ${ONNXRUNTIME_INCLUDE_DIR})
+    target_compile_definitions(OpenTuneMultiContentProcessorEditTests PRIVATE
+        JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_USE_CURL=0
+        JucePlugin_Build_Standalone=1)
+    target_link_libraries(OpenTuneMultiContentProcessorEditTests PRIVATE
+        OpenTuneStandalone
+        OpenTuneResources
+        juce::juce_audio_basics
+        juce::juce_gui_basics
+        juce::juce_core
+    )
+    if(MSVC)
+        target_compile_options(OpenTuneMultiContentProcessorEditTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME MultiContentProcessorEditTests COMMAND OpenTuneMultiContentProcessorEditTests)
 
     # PitchLaneVisualPolicy tests — pure standard library, no JUCE linkage
     add_executable(OpenTunePitchLaneVisualPolicyTests

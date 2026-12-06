@@ -59,6 +59,7 @@
 #endif
 #include "Content/ContentEditCommands.h"
 #include "Content/ContentPatchGeometry.h"
+#include "Content/MultiContentCommit.h"
 #include "Content/ContentSnapshotProjection.h"
 #if JucePlugin_Build_Standalone
 #include "Standalone/StandaloneControlFactory.h"
@@ -937,7 +938,7 @@ void OpenTuneAudioProcessor::initializeRuntimeStateOnce()
             // 音符域由 N 决定，曲线域由 W 决定；重接边界按各自快照的段几何求：
             // before 用提交前段，after 用提交后段，撤销/重做各重接自己切断的笔画。
             return std::make_unique<PianoRollEditAction>(
-                proc_.getContentCommands(), key, description,
+                proc_.undoCommandsFor(key), key, description,
                 notesInRanges(beforeNotes, noteRanges),
                 notesInRanges(after->notes, noteRanges),
                 segmentsInRanges(beforeSegments, writes),
@@ -1068,7 +1069,7 @@ void OpenTuneAudioProcessor::initializeRuntimeStateOnce()
             if (!key.isValid() || before == nullptr || after == nullptr)
                 return {};
             auto action = std::make_unique<TimeGridEditAction>(
-                proc_.getContentCommands(), key,
+                proc_.undoCommandsFor(key), key,
                 description.isNotEmpty() ? description : LOC_RAW("Edit time grid"), before, after);
             if (!proc_.setContentTimeGrid(key, std::move(after)))
                 return nullptr;
@@ -1077,6 +1078,24 @@ void OpenTuneAudioProcessor::initializeRuntimeStateOnce()
             proc_.notifyContentEditCompleted(key);
             return actionPtr;
         }
+
+        ContentCommitSnapshot readContentSnapshot(ContentKey key) const override
+        {
+            return proc_.getContentSnapshot(key);
+        }
+
+        ContentMultiCommitResult commitMultiContentUndoable(
+            std::vector<ContentMultiCommitEntry> entries,
+            const juce::String& description) override
+        {
+            return runMultiContentCommit(
+                *this, proc_.getUndoManager(), std::move(entries),
+                description.isNotEmpty() ? description : LOC_RAW("Edit"),
+                [this](ContentKey key) { proc_.notifyContentEditCompleted(key); });
+        }
+
+        void beginContentEditBatch() override { proc_.beginContentEditBatch(); }
+        void endContentEditBatch() override { proc_.endContentEditBatch(); }
 
     private:
         static std::vector<Note> notesInRanges(
@@ -1455,6 +1474,13 @@ void OpenTuneAudioProcessor::initializeRuntimeStateOnce()
 
 OpenTuneAudioProcessor::~OpenTuneAudioProcessor() {
 #if JucePlugin_Enable_ARA
+    // First: the document's undo actions must stop routing to this instance.
+    if (registeredDocumentCommands_)
+    {
+        if (auto* dc = getDocumentController())
+            dc->unregisterContentCommands(this);
+        registeredDocumentCommands_ = false;
+    }
     if (renderTerminalSubscription_ != 0)
     {
         if (auto* dc = getDocumentController())
@@ -1985,6 +2011,62 @@ const PlayHeadState& OpenTuneAudioProcessor::getPlayHeadState() const noexcept
 }
 #endif // JucePlugin_Enable_ARA
 
+UndoManager& OpenTuneAudioProcessor::getUndoManager()
+{
+#if JucePlugin_Enable_ARA
+    // ARA undo is document-scoped: one history for every instance of the document,
+    // so an edit made from track A's editor on track B's content is undone from either.
+    if (isBoundToARA())
+        if (auto* dc = getDocumentController())
+            return dc->getDocumentUndoManager();
+#endif
+    return undoManager_;
+}
+
+std::shared_ptr<ContentEditCommands> OpenTuneAudioProcessor::undoCommandsFor(ContentKey key) const
+{
+#if JucePlugin_Enable_ARA
+    if (key.domainKind == DomainKind::ARAAudioModification && isBoundToARA())
+        if (auto* dc = getDocumentController())
+            return dc->getDocumentContentCommands();
+#else
+    juce::ignoreUnused(key);
+#endif
+    return contentCommands_;
+}
+
+void OpenTuneAudioProcessor::beginContentEditBatch()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (contentEditBatchDepth_++ > 0)
+        return;
+    contentEditBatchSnapshotRefreshPending_ = false;
+#if JucePlugin_Enable_ARA
+    contentEditBatchDocument_ = isBoundToARA() ? getDocumentController() : nullptr;
+    if (contentEditBatchDocument_ != nullptr)
+        contentEditBatchDocument_->beginEditBatch();
+#endif
+}
+
+void OpenTuneAudioProcessor::endContentEditBatch()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    jassert(contentEditBatchDepth_ > 0);
+    if (contentEditBatchDepth_ <= 0 || --contentEditBatchDepth_ > 0)
+        return;
+#if JucePlugin_Enable_ARA
+    if (auto* dc = std::exchange(contentEditBatchDocument_, nullptr))
+        dc->endEditBatch();
+#endif
+#if JucePlugin_Build_Standalone
+    // One playback snapshot rebuild for every content published inside the batch.
+    if (std::exchange(contentEditBatchSnapshotRefreshPending_, false) && standaloneArrangement_ != nullptr)
+        standaloneArrangement_->refreshPlaybackSnapshot();
+#else
+    contentEditBatchSnapshotRefreshPending_ = false;
+#endif
+}
+
 #if JucePlugin_Enable_ARA
 void OpenTuneAudioProcessor::didBindToARA() noexcept
 {
@@ -1995,6 +2077,13 @@ void OpenTuneAudioProcessor::didBindToARA() noexcept
         AppLogger::emergencyError("didBindToARA: runtime initialization failed (processor="
             + juce::String::toHexString(reinterpret_cast<uintptr_t>(this)) + ")");
         return;
+    }
+
+    // Document-scoped undo: actions on ARA keys route through the document's
+    // commands, which forward to any registered live instance.
+    if (auto* dc = getDocumentController()) {
+        dc->registerContentCommands(this, contentCommands_);
+        registeredDocumentCommands_ = true;
     }
 
     // Runtime ready: restore any deferred pre-init state.
@@ -3967,7 +4056,10 @@ void OpenTuneAudioProcessor::requestRenderForLocalMutationRanges(
 
 #if JucePlugin_Build_Standalone
     // 内容发布后刷新编排播放快照的冻结来源视图与固定几何。
-    if (standaloneArrangement_ != nullptr)
+    // Inside an edit batch the rebuild runs once at the outermost end.
+    if (contentEditBatchDepth_ > 0)
+        contentEditBatchSnapshotRefreshPending_ = true;
+    else if (standaloneArrangement_ != nullptr)
         standaloneArrangement_->refreshPlaybackSnapshot();
 #endif
 
@@ -4914,7 +5006,7 @@ bool OpenTuneAudioProcessor::ensureTimeToolAnchorSeed(ContentKey key)
         return true;
     if (!setContentTimeGrid(key, std::move(seededGrid)))
         return false;
-    undoManager_.clearRedo();
+    getUndoManager().clearRedo();
     notifyContentEditCompleted(key);
     return true;
 }
@@ -5266,8 +5358,8 @@ OpenTuneAudioProcessor::SelectedNoteEqEditResult OpenTuneAudioProcessor::editSel
         return result;
     }
 
-    undoManager_.addAction(std::make_unique<PianoRollNotePatchAction>(
-        contentCommands_, key, std::move(undoDescription),
+    getUndoManager().addAction(std::make_unique<PianoRollNotePatchAction>(
+        undoCommandsFor(key), key, std::move(undoDescription),
         std::move(plan.beforePatch), std::move(plan.afterPatch)));
     result.status = SelectedNoteEqEditStatus::Applied;
     return result;
@@ -5305,8 +5397,8 @@ SelectedNoteDeleteResult OpenTuneAudioProcessor::deleteSelectedPianoRollNotes(
             result.status = SelectedNoteDeleteStatus::Failed;
             return result;
         }
-        undoManager_.addAction(std::make_unique<PianoRollNotePatchAction>(
-            contentCommands_, key, std::move(undoDescription),
+        getUndoManager().addAction(std::make_unique<PianoRollNotePatchAction>(
+            undoCommandsFor(key), key, std::move(undoDescription),
             std::move(edit->beforePatch), std::move(edit->afterPatch)));
     } else {
         auto& curveEdit = std::get<SelectedNotePitchCurveDelete>(plan.edit);
@@ -5324,8 +5416,8 @@ SelectedNoteDeleteResult OpenTuneAudioProcessor::deleteSelectedPianoRollNotes(
             result.status = SelectedNoteDeleteStatus::Failed;
             return result;
         }
-        undoManager_.addAction(std::make_unique<PianoRollEditAction>(
-            contentCommands_, key, std::move(undoDescription),
+        getUndoManager().addAction(std::make_unique<PianoRollEditAction>(
+            undoCommandsFor(key), key, std::move(undoDescription),
             std::move(curveEdit.beforeNotes), std::move(curveEdit.afterNotes),
             std::move(curveEdit.beforeSegments), std::move(curveEdit.afterSegments),
             std::move(writes),
@@ -5370,8 +5462,8 @@ OpenTuneAudioProcessor::PasteNotesResult OpenTuneAudioProcessor::pasteNotesAt(
         return result;
     }
 
-    undoManager_.addAction(std::make_unique<PianoRollNotePatchAction>(
-        contentCommands_, key, std::move(undoDescription),
+    getUndoManager().addAction(std::make_unique<PianoRollNotePatchAction>(
+        undoCommandsFor(key), key, std::move(undoDescription),
         std::move(plan.beforePatch), std::move(plan.afterPatch)));
     result.status = PasteNotesStatus::Applied;
     return result;
@@ -5408,8 +5500,8 @@ OpenTuneAudioProcessor::NoteDraftCommitResult OpenTuneAudioProcessor::commitNote
     if (committed == nullptr)
         return result;
 
-    undoManager_.addAction(std::make_unique<PianoRollNotePatchAction>(
-        contentCommands_, key, std::move(undoDescription),
+    getUndoManager().addAction(std::make_unique<PianoRollNotePatchAction>(
+        undoCommandsFor(key), key, std::move(undoDescription),
         std::move(plan.beforePatch), std::move(plan.afterPatch)));
     result.contentSnapshot = committed;
     result.status = NoteDraftCommitStatus::Applied;
@@ -5504,8 +5596,8 @@ DrawNoteCommitResult OpenTuneAudioProcessor::drawNote(
             return result;
         }
 
-        undoManager_.addAction(std::make_unique<PianoRollNotePatchAction>(
-            contentCommands_, key, std::move(undoDescription),
+        getUndoManager().addAction(std::make_unique<PianoRollNotePatchAction>(
+            undoCommandsFor(key), key, std::move(undoDescription),
             std::move(plan.beforePatch), std::move(plan.afterPatch)));
     } else {
         // 音符拓扑变更：N 由规划器给出的变动秒区（旧记录 ∪ 新记录）决定。
@@ -5572,8 +5664,8 @@ OpenTuneAudioProcessor::NoteResizeCommitResult OpenTuneAudioProcessor::resizePia
             result.contentSnapshot = snapshot;
             return result;
         }
-        undoManager_.addAction(std::make_unique<PianoRollNotePatchAction>(
-            contentCommands_, key, std::move(undoDescription),
+        getUndoManager().addAction(std::make_unique<PianoRollNotePatchAction>(
+            undoCommandsFor(key), key, std::move(undoDescription),
             std::move(beforePatch), std::move(afterPatch)));
         notifyContentEditCompleted(key);
         result.status = NoteResizeCommitStatus::Applied;
@@ -5654,8 +5746,8 @@ ScissorsCommitResult OpenTuneAudioProcessor::applyScissorsNotes(
         return result;
 
     result.contentSnapshot = afterSnapshot;
-    undoManager_.addAction(std::make_unique<ScissorsUndoAction>(
-        contentCommands_, key, std::move(undoDescription),
+    getUndoManager().addAction(std::make_unique<ScissorsUndoAction>(
+        undoCommandsFor(key), key, std::move(undoDescription),
         snapshot->notes, afterSnapshot->notes));
     result.status = ScissorsCommitStatus::Applied;
     return result;
@@ -5720,7 +5812,7 @@ EraserStrokeEditResult OpenTuneAudioProcessor::editEraserStroke(
     }
 
     auto action = std::make_unique<PianoRollEditAction>(
-        contentCommands_, key, std::move(undoDescription),
+        undoCommandsFor(key), key, std::move(undoDescription),
         result.beforeNotes, result.contentSnapshot->notes,
         plan.beforeSegments, plan.afterSegments,
         std::vector<ContentEditRangeFrames>{{plan.affectedRange.startFrame,
@@ -5729,7 +5821,7 @@ EraserStrokeEditResult OpenTuneAudioProcessor::editEraserStroke(
         plan.beforeOriginalF0, std::move(afterOriginalF0),
         plan.beforeErasedRanges, std::move(afterErasedRanges));
     action->setErasedRangePatch();
-    undoManager_.addAction(std::move(action));
+    getUndoManager().addAction(std::move(action));
     result.status = EraserStrokeEditStatus::Applied;
     return result;
 }
@@ -5789,8 +5881,8 @@ ManualCorrectionEditResult OpenTuneAudioProcessor::applyManualCorrection(
     if (committedSnapshot == nullptr)
         return result;
 
-    undoManager_.addAction(std::make_unique<PianoRollEditAction>(
-        contentCommands_, key, std::move(undoDescription),
+    getUndoManager().addAction(std::make_unique<PianoRollEditAction>(
+        undoCommandsFor(key), key, std::move(undoDescription),
         std::vector<Note>{}, std::vector<Note>{},
         std::move(beforeSegments), std::move(afterSegments),
         std::vector<ContentEditRangeFrames>{write},
@@ -6008,8 +6100,8 @@ VolumeEnvelopeRegionEditResult OpenTuneAudioProcessor::commitVolumeEnvelopeRegio
         return result;
     }
 
-    undoManager_.addAction(std::make_unique<VolumeEnvelopeEditAction>(
-        contentCommands_, key, std::move(undoDescription),
+    getUndoManager().addAction(std::make_unique<VolumeEnvelopeEditAction>(
+        undoCommandsFor(key), key, std::move(undoDescription),
         std::move(plan.beforeEnvelope), std::move(plan.afterEnvelope)));
     result.status = VolumeEnvelopeRegionEditStatus::Applied;
     result.contentSnapshot = std::move(committedSnap);
@@ -6573,9 +6665,9 @@ PitchShiftEditAction* OpenTuneAudioProcessor::commitPitchShiftEdit(
         return {};
 
     auto action = std::make_unique<PitchShiftEditAction>(
-        contentCommands_, key, std::move(before), std::move(after));
+        undoCommandsFor(key), key, std::move(before), std::move(after));
     auto* actionPtr = action.get();
-    undoManager_.addAction(std::move(action));
+    getUndoManager().addAction(std::move(action));
     notifyContentEditCompleted(key);
     return actionPtr;
 }

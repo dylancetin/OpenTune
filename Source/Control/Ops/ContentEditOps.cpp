@@ -281,52 +281,52 @@ Result<std::vector<std::size_t>> resolveSelection(const NoteSelection& select, c
     return positions;
 }
 
-Result<JsonValue> runEditNotes(ControlOpContext& context, const EditNotesParams& params)
+/** One content's planned note edit: each op is the product's note-value gesture (the notes it changed, the
+    correction segments rebuilt over their frame bodies by ContentEditCommands::planNoteCorrectionInRanges()),
+    folded into one range commit. */
+struct PlannedNoteEdit
 {
-    auto content = controlResolveContent(context, params.contentId);
-    if (!content.ok())
-        return content.error();
-    const auto& ref = content.value();
-    if (auto busy = controlCheckBusy(context))
-        return *busy;
-    if (auto notReady = controlCheckContentReady(context, ref))
-        return *notReady;
-    const auto versions = controlContentVersions(context, ref.contentId, *ref.snapshot);
-    if (auto conflict = controlCheckExpectedTokens(versions, params.expectedRevision, params.expectedKeyRevision))
-        return *conflict;
+    std::vector<Note> before;
+    std::vector<Note> after;
+    juce::String description;
+    std::size_t plannedOps = 0;
+    std::vector<ContentEditRangeFrames> writes;
+    std::vector<PitchCorrectionSegment> segments;
+    std::vector<NoteRangeSeconds> noteRanges;
+    std::vector<int> joinAt;
+};
+
+/** Plans ops on the content of ref at its snapshot. Shared by content.editNotes and content.editNotesMulti. */
+Result<PlannedNoteEdit> planEditNotes(ControlOpContext& context, const ControlContentRef& ref,
+                                      const std::vector<NoteOp>& ops)
+{
     const auto& snapshot = *ref.snapshot;
     // clipKey on a content without a key: there is no key to snap to (as content.autoTune refuses it).
     const bool usesClipKey =
-        std::any_of(params.ops.begin(), params.ops.end(), [](const NoteOp& op) { return op.clipKey; });
+        std::any_of(ops.begin(), ops.end(), [](const NoteOp& op) { return op.clipKey; });
     if (usesClipKey && snapshot.detectedKey.origin == Origin::Unset)
         return controlOpError("INVALID_ARGUMENT", "content_key_unset",
                               "key clipKey names the content's own key, but the content has no key; give the key "
                               "explicitly");
     // Note indexes count in start-time order, as content.getNotes counts them (controlNoteIndexOrder).
-    const auto& before = snapshot.notes;
+    PlannedNoteEdit plannedEdit;
+    plannedEdit.before = snapshot.notes;
+    const auto& before = plannedEdit.before;
     EditableContentSnapshot planning = snapshot;
     const auto order = controlNoteIndexOrder(before);
     std::vector<std::vector<std::size_t>> selections;
-    for (const auto& op : params.ops) {
+    for (const auto& op : ops) {
         auto positions = resolveSelection(op.select, before, order);
         if (!positions.ok())
             return positions.error();
         selections.push_back(std::move(positions).value());
     }
 
-    auto& processor = context.processor();
-    auto commands = processor.getContentCommands();
-    const auto beforeWorld = controlCaptureWorldVersions(context);
-    ControlWriteEnvelope envelope(context);
-    envelope.touchContent(ref.contentId);
+    auto commands = context.processor().getContentCommands();
     std::vector<Note> working = before;
-    juce::String description;
-    std::size_t plannedOps = 0;
     std::vector<F0FrameRange> correctionRanges;
-    std::vector<NoteRangeSeconds> noteRanges;
-    std::vector<int> joinAt;
-    for (std::size_t i = 0; i < params.ops.size(); ++i) {
-        const auto& op = params.ops[i];
+    for (std::size_t i = 0; i < ops.size(); ++i) {
+        const auto& op = ops[i];
         const auto previous = working;
         std::vector<F0FrameRange> affected;
         ContentNoteValueEditRequest request;
@@ -384,7 +384,7 @@ Result<JsonValue> runEditNotes(ControlOpContext& context, const EditNotesParams&
         if (ranges.empty()) {
             // 帧空短音没有曲线写区：按 N 纯音符提交，不丢弃该次字段改动。
             planning.notes = working;
-            noteRanges.insert(noteRanges.end(), opNoteRanges.begin(), opNoteRanges.end());
+            plannedEdit.noteRanges.insert(plannedEdit.noteRanges.end(), opNoteRanges.begin(), opNoteRanges.end());
         } else {
             const auto correction = ContentEditCommands::planNoteCorrectionInRanges(
                 planning, working, ranges, std::move(opNoteRanges),
@@ -396,39 +396,69 @@ Result<JsonValue> runEditNotes(ControlOpContext& context, const EditNotesParams&
             planning.notes = working;
             planning.pitchCurve = correction->curve;
             affected = correction->writes;
-            noteRanges.insert(noteRanges.end(),
-                              correction->noteRanges.begin(), correction->noteRanges.end());
-            joinAt.insert(joinAt.end(), correction->joinAt.begin(), correction->joinAt.end());
+            plannedEdit.noteRanges.insert(plannedEdit.noteRanges.end(),
+                                          correction->noteRanges.begin(), correction->noteRanges.end());
+            plannedEdit.joinAt.insert(plannedEdit.joinAt.end(),
+                                      correction->joinAt.begin(), correction->joinAt.end());
         }
-        if (plannedOps == 0)
-            description = descriptionOf(op);
+        if (plannedEdit.plannedOps == 0)
+            plannedEdit.description = descriptionOf(op);
         for (const auto& range : affected)
             correctionRanges.push_back(range);
-        ++plannedOps;
+        ++plannedEdit.plannedOps;
     }
 
-    std::vector<Note> after = planning.notes;
-    std::vector<ContentEditRangeFrames> affectedRanges;
+    plannedEdit.after = planning.notes;
     const auto mergedCorrectionRanges = mergeFrameRanges(std::move(correctionRanges));
-    affectedRanges.reserve(mergedCorrectionRanges.size());
+    plannedEdit.writes.reserve(mergedCorrectionRanges.size());
     for (const auto& range : mergedCorrectionRanges)
-        affectedRanges.push_back({range.startFrame, range.endFrameExclusive});
+        plannedEdit.writes.push_back({range.startFrame, range.endFrameExclusive});
 
-    std::vector<PitchCorrectionSegment> segments;
-    if (plannedOps != 0 && planning.pitchCurve != nullptr) {
+    if (plannedEdit.plannedOps != 0 && planning.pitchCurve != nullptr) {
+        const auto& writes = plannedEdit.writes;
         for (const auto& segment : planning.pitchCurve->getCorrectionSegments())
-            if (std::any_of(affectedRanges.begin(), affectedRanges.end(), [&segment](const auto& range) {
+            if (std::any_of(writes.begin(), writes.end(), [&segment](const auto& range) {
                     return segment.startFrame < range.endFrameExclusive && segment.endFrame > range.startFrame;
                 }))
-                segments.push_back(segment);
+                plannedEdit.segments.push_back(segment);
     }
+    return plannedEdit;
+}
+
+Result<JsonValue> runEditNotes(ControlOpContext& context, const EditNotesParams& params)
+{
+    auto content = controlResolveContent(context, params.contentId);
+    if (!content.ok())
+        return content.error();
+    const auto& ref = content.value();
+    if (auto busy = controlCheckBusy(context))
+        return *busy;
+    if (auto notReady = controlCheckContentReady(context, ref))
+        return *notReady;
+    const auto versions = controlContentVersions(context, ref.contentId, *ref.snapshot);
+    if (auto conflict = controlCheckExpectedTokens(versions, params.expectedRevision, params.expectedKeyRevision))
+        return *conflict;
+    auto planned = planEditNotes(context, ref, params.ops);
+    if (!planned.ok())
+        return planned.error();
+    auto plannedEdit = std::move(planned).value();
+    const auto& before = plannedEdit.before;
+
+    auto& processor = context.processor();
+    auto commands = processor.getContentCommands();
+    const auto beforeWorld = controlCaptureWorldVersions(context);
+    ControlWriteEnvelope envelope(context);
+    envelope.touchContent(ref.contentId);
+    std::vector<Note> after = plannedEdit.after;
+    const auto& description = plannedEdit.description;
     std::string revisionAfter = versions.revision();
-    if (plannedOps != 0) {
+    if (plannedEdit.plannedOps != 0) {
         if (!params.dryRun) {
             // The commit's entries are the API's, not the user's.
             UndoOriginScope originScope(processor.getUndoManager(), UndoOrigin::Control);
             auto edit = commands->commitNotesAndSegmentsUndoableInRanges(
-                ref.key, after, segments, affectedRanges, noteRanges, description, joinAt);
+                ref.key, after, plannedEdit.segments, plannedEdit.writes, plannedEdit.noteRanges, description,
+                plannedEdit.joinAt);
             if (edit.snapshot == nullptr || edit.undoAction == nullptr)
                 return controlOpError("INTERNAL", "", "OpenTune did not commit the note edit");
 
@@ -438,7 +468,7 @@ Result<JsonValue> runEditNotes(ControlOpContext& context, const EditNotesParams&
             envelope.setUndoable(undoId, description.toStdString(), names);
         }
     }
-    if (!params.dryRun && plannedOps != 0) {
+    if (!params.dryRun && plannedEdit.plannedOps != 0) {
         // Read the state committed by the shared content command.
         auto committed = controlReadCommittedNotes(context, ref, before.size());
         if (!committed.ok())
@@ -452,8 +482,151 @@ Result<JsonValue> runEditNotes(ControlOpContext& context, const EditNotesParams&
     if (params.dryRun) {
         // A commit of the predicted changes advances the notes revision, so it would report the content in
         // reRenderQueued: the prediction lists the commit's side effects.
-        if (plannedOps != 0)
+        if (plannedEdit.plannedOps != 0)
             controlAddPredictedReRenderQueued(envelope, ref.contentId);
+        result = envelope.predicted(context);
+    } else {
+        controlAddReRenderQueued(envelope, beforeWorld, controlCaptureWorldVersions(context));
+        result = envelope.committed(context);
+    }
+    result.appendMember("omittedChangeCount", JsonValue::integer(static_cast<std::int64_t>(omitted)));
+    return result;
+}
+
+// ---- content.editNotesMulti -------------------------------------------------------------------------
+
+/** content.editNotesMulti accepts at most this many contents (one per track of the standalone app). */
+constexpr std::size_t kMaxMultiEditContents = 12;
+
+struct EditNotesMultiParams
+{
+    std::vector<EditNotesParams> edits;
+    bool dryRun = false;
+};
+
+/** Parses content.editNotesMulti params: edits is an array of 1 to 12 content.editNotes params without dryRun
+    ({contentId, expectedRevision, expectedKeyRevision?, ops}); dryRun applies to the whole call. */
+bool parseEditNotesMulti(const JsonValue& params, EditNotesMultiParams& out, std::string& why)
+{
+    ControlParamReader reader(params);
+    if (!reader.onlyMembers({"edits", "dryRun"}))
+        return failWith(reader, why);
+    const JsonValue* edits = reader.member("edits");
+    if (edits == nullptr || !edits->isArray() || edits->size() < 1 || edits->size() > kMaxMultiEditContents)
+        return reject(reader, why, "edits must be an array of 1 to " + std::to_string(kMaxMultiEditContents)
+                                       + " content edits");
+    for (std::size_t i = 0; i < edits->size(); ++i) {
+        const auto& item = edits->at(i);
+        if (item.isObject() && item.find("dryRun") != nullptr) {
+            why = "edits[" + std::to_string(i) + "]: dryRun belongs to the call, not to one edit";
+            return false;
+        }
+        EditNotesParams edit;
+        if (!parseEditNotes(item, edit, why)) {
+            why = "edits[" + std::to_string(i) + "]: " + why;
+            return false;
+        }
+        out.edits.push_back(std::move(edit));
+    }
+    if (const JsonValue* dryRun = reader.member("dryRun")) {
+        if (!dryRun->isBoolean())
+            return reject(reader, why, "dryRun must be a boolean");
+        out.dryRun = dryRun->asBoolean();
+    }
+    return true;
+}
+
+Result<JsonValue> runEditNotesMulti(ControlOpContext& context, const EditNotesMultiParams& params)
+{
+    if (auto busy = controlCheckBusy(context))
+        return *busy;
+
+    struct Item
+    {
+        ControlContentRef ref;
+        ControlContentVersions versions;
+        PlannedNoteEdit plan;
+    };
+    std::vector<Item> items;
+    items.reserve(params.edits.size());
+    for (const auto& edit : params.edits) {
+        auto content = controlResolveContent(context, edit.contentId);
+        if (!content.ok())
+            return content.error();
+        auto ref = std::move(content).value();
+        // One item per content: a content shared by two tracks has one contentId and is edited once.
+        if (std::any_of(items.begin(), items.end(), [&ref](const Item& item) { return item.ref.key == ref.key; }))
+            return controlOpError("INVALID_ARGUMENT", "",
+                                  "edits names the content " + ref.contentId + " twice; give all its ops in one edit");
+        if (auto notReady = controlCheckContentReady(context, ref))
+            return *notReady;
+        auto versions = controlContentVersions(context, ref.contentId, *ref.snapshot);
+        if (auto conflict = controlCheckExpectedTokens(versions, edit.expectedRevision, edit.expectedKeyRevision))
+            return *conflict;
+        auto planned = planEditNotes(context, ref, edit.ops);
+        if (!planned.ok())
+            return planned.error();
+        items.push_back({std::move(ref), std::move(versions), std::move(planned).value()});
+    }
+
+    auto& processor = context.processor();
+    auto commands = processor.getContentCommands();
+    const auto beforeWorld = controlCaptureWorldVersions(context);
+    ControlWriteEnvelope envelope(context);
+    for (const auto& item : items)
+        envelope.touchContent(item.ref.contentId);
+
+    std::vector<ContentMultiCommitEntry> entries;
+    juce::String description;
+    for (const auto& item : items) {
+        if (item.plan.plannedOps == 0)
+            continue;
+        if (description.isEmpty())
+            description = item.plan.description;
+        ContentMultiCommitEntry entry;
+        entry.key = item.ref.key;
+        entry.notes = item.plan.after;
+        entry.segments = item.plan.segments;
+        entry.writes = item.plan.writes;
+        entry.noteRanges = item.plan.noteRanges;
+        entry.joinAt = item.plan.joinAt;
+        // The notes the plan was made against: the commit refuses every content when any one changed.
+        entry.expectedNotesRevision = item.ref.snapshot->notesRevision;
+        entries.push_back(std::move(entry));
+    }
+
+    if (!params.dryRun && !entries.empty()) {
+        const auto committedCount = entries.size();
+        // One product command, one undo entry for every content. The entry is the API's, not the user's.
+        UndoOriginScope originScope(processor.getUndoManager(), UndoOrigin::Control);
+        auto commit = commands->commitMultiContentUndoable(std::move(entries), description);
+        if (!commit.committed())
+            return controlOpError("INTERNAL", "", "OpenTune did not commit the multi-content note edit");
+        const auto undoId = controlUndoId(context.instanceShort(), commit.undoEntryId);
+        const std::vector<std::string> names(committedCount, "PianoRollEditAction");
+        envelope.setUndoable(undoId, description.toStdString(), names);
+    }
+
+    std::size_t omitted = 0;
+    for (const auto& item : items) {
+        std::vector<Note> after = item.plan.after;
+        std::string revisionAfter = item.versions.revision();
+        if (!params.dryRun && item.plan.plannedOps != 0) {
+            auto committed = controlReadCommittedNotes(context, item.ref, item.plan.before.size());
+            if (!committed.ok())
+                return committed.error();
+            auto read = std::move(committed).value();
+            after = std::move(read.notes);
+            revisionAfter = std::move(read.revision);
+        }
+        omitted += controlListNoteChanges(envelope, item.ref.contentId, item.plan.before, after, revisionAfter,
+                                          kMaxListedNotes);
+        if (params.dryRun && item.plan.plannedOps != 0)
+            controlAddPredictedReRenderQueued(envelope, item.ref.contentId);
+    }
+
+    JsonValue result;
+    if (params.dryRun) {
         result = envelope.predicted(context);
     } else {
         controlAddReRenderQueued(envelope, beforeWorld, controlCaptureWorldVersions(context));
@@ -535,6 +708,8 @@ Result<JsonValue> runSetPitchShift(ControlOpContext& context, const SetPitchShif
 void registerContentEditOps(ControlMethodTable& table)
 {
     table.add(controlWriteMethod<EditNotesParams>("content.editNotes", parseEditNotes, runEditNotes));
+    table.add(controlWriteMethod<EditNotesMultiParams>("content.editNotesMulti", parseEditNotesMulti,
+                                                       runEditNotesMulti));
     table.add(controlWriteMethod<SetPitchShiftParams>("content.setPitchShift", parseSetPitchShift, runSetPitchShift));
 }
 

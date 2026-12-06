@@ -16,6 +16,12 @@ namespace OpenTune {
  *   piano-roll undo action with the UI's description (LOC_RAW keys "Move note", "Pitch snap", "Edit note",
  *   "Drift correction", in the language of the window). The action's description is the first changed op's. dryRun
  *   predicts the same changes and side effects and commits nothing.
+ * - content.editNotesMulti: content.editNotes over 1 to 12 contents in one call ({edits: [{contentId,
+ *   expectedRevision, expectedKeyRevision?, ops}], dryRun?}). Every content is resolved, gated and checked against its
+ *   tokens, then planned with the same planner as content.editNotes, before anything changes; a content named twice is
+ *   refused (a content shared by two tracks has one contentId). The edits are committed by the product command
+ *   ContentEditCommands::commitMultiContentUndoable(): all or nothing, ONE undo entry (undo.undoId) whose inner
+ *   actions are one PianoRollEditAction per changed content. dryRun predicts every content's changes.
  * - content.setPitchShift: ContentEditCommands::commitPitchShiftEdit()
  *   commits the pitch shift and pushes its native PitchShiftEditAction; the returned pointer identifies the
  *   history entry OpenTune gave it. The
