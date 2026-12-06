@@ -61,7 +61,9 @@ std::vector<const TimelineContentPlacement*> MultiContentInteraction::editablePl
 {
     std::vector<const TimelineContentPlacement*> placements;
     for (const auto& placement : owner_.timelineContentPlacements_)
-        if (placement.isValid() && placement.role == PlacementRole::Editable
+        // Same-track inactive content (Capture mode's other segments) is Editable only to keep its
+        // waveform: never cross-selectable (click activates it instead).
+        if (placement.isValid() && placement.role == PlacementRole::Editable && !placement.sameTrackInactive
             && placement.contentKey != owner_.editedContentKey_)
             placements.push_back(&placement);
     return placements;

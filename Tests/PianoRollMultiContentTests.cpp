@@ -8,6 +8,7 @@
 
 #include "Standalone/UI/PianoRollComponent.h"
 #include "Standalone/UI/ParameterPanel.h"
+#include "Standalone/UI/TrackPanelComponent.h"
 #include "Standalone/UI/PianoRoll/PianoRollTimeMap.h"
 #include "Utils/LocalizationManager.h"
 #include "Utils/PitchUtils.h"
@@ -74,14 +75,14 @@ constexpr int kHop = 160;
 constexpr int kSeconds = 8;
 constexpr ContentTimelineProjection kProjection{0.0, static_cast<double>(kSeconds), 0.0, static_cast<double>(kSeconds)};
 
-// Notes at [1,2) and [4,5) s with the given pitch; voiced F0 under each note.
-EditableContentSnapshot makeContent(float noteHz)
+// Notes at [1,2) and [4,5) s (moved by `shift` seconds) with the given pitch; voiced F0 under each note.
+EditableContentSnapshot makeContent(float noteHz, double shift = 0.0)
 {
     constexpr int framesPerSecond = kRate / kHop;
     EditableContentSnapshot snapshot;
     std::vector<float> f0(static_cast<std::size_t>(kSeconds * framesPerSecond), 0.0f);
     std::vector<float> energy(f0.size(), 0.0f);
-    for (double start : {1.0, 4.0}) {
+    for (double start : {1.0 + shift, 4.0 + shift}) {
         Note note;
         note.startTime = start;
         note.endTime = start + 1.0;
@@ -474,6 +475,225 @@ void testSnapAndNarrowing()
     check(!f.roll.hasCrossTrackSelection(), "a single-content tool drops the other tracks' selection");
 }
 
+float effectiveMidi(const Note& note)
+{
+    return PitchUtils::freqToMidi(note.getAdjustedPitch());
+}
+
+void testHarmonyOnCrossTrackSelection()
+{
+    // Shift by scale degree: the selected notes of both keys, one undo step, selection kept.
+    {
+        Fixture f(true, true);
+        f.marqueeFirstNotes();
+        const float a0 = effectiveMidi(f.store->get(f.keyA)->notes[0]);
+        const float b0 = effectiveMidi(f.store->get(f.keyB)->notes[0]);
+        f.roll.getHarmonyActions().shiftByScaleSteps(HarmonyTools::ScaleStepShift{2, 0}); // chromatic: +2 semitones
+        check(std::abs(effectiveMidi(f.store->get(f.keyA)->notes[0]) - (a0 + 2.0f)) < 1.0e-3f
+                  && std::abs(effectiveMidi(f.store->get(f.keyB)->notes[0]) - (b0 + 2.0f)) < 1.0e-3f,
+              "harmony shift moves the selected notes on both tracks");
+        check(std::abs(f.offset(f.keyA, 1)) < 1.0e-6f && std::abs(f.offset(f.keyB, 1)) < 1.0e-6f,
+              "harmony shift leaves unselected notes alone");
+        check(std::abs(f.offset(f.keyC, 0)) < 1.0e-6f, "harmony shift never edits a reference track");
+        check(Probe::primarySelection(f.roll) == std::vector<int>{0} && Probe::otherKeys(f.roll).contains(f.keyB, 0),
+              "the cross-track selection is re-established after the harmony edit");
+        f.roll.onHeartbeatTick();
+        check(f.roll.hasCrossTrackSelection(), "the re-established selection survives validation");
+        check(f.undo.undo() != nullptr && !f.undo.canUndo(), "harmony shift across tracks is one undo entry");
+        check(std::abs(effectiveMidi(f.store->get(f.keyB)->notes[0]) - b0) < 1.0e-3f, "one undo restores both tracks");
+    }
+    // Copy pitch: references are the shown tracks outside the selection (C), never a selected one.
+    {
+        Fixture f(true, true);
+        f.marqueeFirstNotes();
+        f.roll.getHarmonyActions().copyPitchFromReference(HarmonyTools::ScaleStepShift{0, 0});
+        const float c = PitchUtils::freqToMidi(Fixture::hzC);
+        check(std::abs(effectiveMidi(f.store->get(f.keyA)->notes[0]) - c) < 1.0e-3f
+                  && std::abs(effectiveMidi(f.store->get(f.keyB)->notes[0]) - c) < 1.0e-3f,
+              "copy pitch moves the selected notes of both tracks onto the reference track");
+        check(f.roll.getHarmonyActions().lastHint().contains("2"), "the copy hint counts notes across tracks");
+        check(f.undo.undo() != nullptr && !f.undo.canUndo(), "copy pitch across tracks is one undo entry");
+    }
+    // Quantize to reference starts: only the selected notes of each track move; one undo step.
+    {
+        Fixture f(true, true);
+        f.store->put(f.keyC, makeContent(Fixture::hzC, 0.1)); // reference starts at 1.1 and 4.1 s
+        f.marqueeFirstNotes();
+        const auto gridA = f.store->get(f.keyA)->timeGrid;
+        const auto gridB = f.store->get(f.keyB)->timeGrid;
+        f.roll.getHarmonyActions().quantizeTiming(true, 1.0);
+        const auto newA = f.store->get(f.keyA)->timeGrid;
+        const auto newB = f.store->get(f.keyB)->timeGrid;
+        check(newA != gridA && newB != gridB, "quantize edits both selected tracks");
+        check(newA != nullptr && std::abs(newA->tauForward(1.0) - 1.1) < 1.0e-6
+                  && std::abs(newA->tauForward(4.0) - 4.0) < 1.0e-6,
+              "quantize moves the selected note of the active track only");
+        check(newB != nullptr && std::abs(newB->tauForward(1.0) - 1.1) < 1.0e-6
+                  && std::abs(newB->tauForward(4.0) - 4.0) < 1.0e-6,
+              "quantize moves the selected note of the editable track only");
+        f.roll.onHeartbeatTick();
+        check(f.roll.hasCrossTrackSelection() && Probe::primarySelection(f.roll) == std::vector<int>{0},
+              "the selection survives a timing edit (notes keep their indices)");
+        check(f.undo.undo() != nullptr && !f.undo.canUndo(), "quantize across tracks is one undo entry");
+        check(f.store->get(f.keyA)->timeGrid == gridA && f.store->get(f.keyB)->timeGrid == gridB,
+              "one undo restores both grids");
+    }
+    // Align timing to the reference: the same treatment.
+    {
+        Fixture f(true, true);
+        f.store->put(f.keyC, makeContent(Fixture::hzC, 0.1));
+        f.marqueeFirstNotes();
+        f.roll.getHarmonyActions().alignTimingToReference(1.0);
+        const auto newA = f.store->get(f.keyA)->timeGrid;
+        const auto newB = f.store->get(f.keyB)->timeGrid;
+        check(newA != nullptr && newB != nullptr && std::abs(newA->tauForward(1.0) - 1.1) < 1.0e-6
+                  && std::abs(newB->tauForward(1.0) - 1.1) < 1.0e-6,
+              "align moves the selected notes of both tracks to the reference");
+        check(std::abs(newB->tauForward(4.0) - 4.0) < 1.0e-6, "align leaves unselected notes alone");
+        check(f.undo.undo() != nullptr && !f.undo.canUndo(), "align across tracks is one undo entry");
+    }
+}
+
+void testRobustness()
+{
+    // An external edit during a multi-key drag: the release commits nothing and nothing breaks.
+    {
+        Fixture f;
+        f.marqueeFirstNotes();
+        const auto from = f.noteCentre(Fixture::hzB, 1.0);
+        Probe::mouseDown(f.roll, makeEvent(f.roll, from, {}));
+        Probe::mouseDrag(f.roll, makeEvent(f.roll, from.translated(0, -12), {}));
+        auto changed = *f.store->get(f.keyB);
+        changed.notes[1].pitchOffset = 0.5f;
+        ++changed.notesRevision;
+        f.store->put(f.keyB, changed);
+        f.roll.onHeartbeatTick(); // never drops keys during the drag
+        Probe::mouseDrag(f.roll, makeEvent(f.roll, from.translated(0, -24), {}));
+        Probe::mouseUp(f.roll, makeEvent(f.roll, from.translated(0, -24), {}));
+        check(!f.undo.canUndo() && std::abs(f.offset(f.keyA, 0)) < 1.0e-6f,
+              "a drag over a content changed meanwhile commits nothing");
+        f.roll.onHeartbeatTick();
+        check(!Probe::otherKeys(f.roll).find(f.keyB), "the stale key is dropped after the drag");
+    }
+    // The editable track is un-flagged during a drag: the drag is cancelled, nothing is edited.
+    {
+        Fixture f;
+        f.marqueeFirstNotes();
+        const auto from = f.noteCentre(Fixture::hzB, 1.0);
+        Probe::mouseDown(f.roll, makeEvent(f.roll, from, {}));
+        Probe::mouseDrag(f.roll, makeEvent(f.roll, from.translated(0, -24), {}));
+        TimelineContentPlacement reference;
+        reference.contentKey = f.keyB;
+        reference.projection = kProjection;
+        reference.role = PlacementRole::Reference;
+        reference.trackKey = "2";
+        f.roll.setDerivedReferencePlacements({reference});
+        check(Probe::preview(f.roll, f.keyB) == nullptr && Probe::preview(f.roll, f.keyA) == nullptr,
+              "un-flagging the track mid-drag cancels the preview");
+        Probe::mouseDrag(f.roll, makeEvent(f.roll, from.translated(0, -36), {}));
+        Probe::mouseUp(f.roll, makeEvent(f.roll, from.translated(0, -36), {}));
+        check(!f.undo.canUndo() && std::abs(f.offset(f.keyB, 0)) < 1.0e-6f && std::abs(f.offset(f.keyA, 0)) < 1.0e-6f,
+              "a cancelled drag edits neither track");
+        check(!f.roll.hasCrossTrackSelection(), "the un-flagged track's notes leave the selection");
+    }
+    // The editable track is deleted while selected: the selection drops it, keys do nothing stale.
+    {
+        Fixture f;
+        f.marqueeFirstNotes();
+        f.store->contents.erase(f.keyB);
+        f.roll.setDerivedReferencePlacements({});
+        check(!f.roll.hasCrossTrackSelection(), "a deleted track leaves the selection");
+        check(Probe::primarySelection(f.roll) == std::vector<int>{0}, "the active track's selection stays");
+        f.roll.keyPressed(juce::KeyPress(juce::KeyPress::upKey)); // the single-content path, no stale key
+        check(!f.roll.hasCrossTrackSelection() && f.store->get(f.keyB) == nullptr,
+              "keys after a deletion never reach the deleted track");
+    }
+    // Undo during a drag (another window or the host): nothing is committed by the release.
+    {
+        Fixture f;
+        f.marqueeFirstNotes();
+        f.roll.keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+        const auto from = f.noteCentre(Fixture::hzB * std::pow(2.0f, 1.0f / 12.0f), 1.0);
+        Probe::mouseDown(f.roll, makeEvent(f.roll, from, {}));
+        Probe::mouseDrag(f.roll, makeEvent(f.roll, from.translated(0, -24), {}));
+        f.undo.undo();
+        Probe::mouseUp(f.roll, makeEvent(f.roll, from.translated(0, -24), {}));
+        check(!f.undo.canUndo() && std::abs(f.offset(f.keyA, 0)) < 1.0e-6f && std::abs(f.offset(f.keyB, 0)) < 1.0e-6f,
+              "undo during a drag wins; the release commits nothing");
+    }
+}
+
+void testCaptureSegmentsNotCrossSelectable()
+{
+    // Capture mode: inactive segments of the edited track are Editable only to keep their waveform;
+    // they are never part of a cross-track selection.
+    Fixture f(false, false);
+    TimelineContentPlacement segment;
+    segment.contentKey = f.keyB;
+    segment.projection = kProjection;
+    segment.role = PlacementRole::Editable;
+    segment.sameTrackInactive = true;
+    f.roll.setDerivedReferencePlacements({segment});
+    f.click(f.noteCentre(Fixture::hzB, 1.0));
+    check(!f.roll.hasCrossTrackSelection(), "a click on an inactive capture segment does not cross-select it");
+    check(f.recorder.activations.size() == 1 && f.recorder.activations.front() == f.keyB,
+          "a click on an inactive capture segment activates it, as before");
+    f.marqueeFirstNotes();
+    check(!f.roll.hasCrossTrackSelection() && Probe::primarySelection(f.roll) == std::vector<int>{0},
+          "a marquee over an inactive capture segment selects only the active segment");
+    f.roll.keyPressed(juce::KeyPress('A', juce::ModifierKeys::commandModifier, 0));
+    check(!f.roll.hasCrossTrackSelection(), "Select All skips inactive capture segments");
+    f.roll.keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+    check(std::abs(f.offset(f.keyB, 0)) < 1.0e-6f, "Up never edits an inactive capture segment");
+}
+
+void testEyeButtonCyclesThreeStates()
+{
+    struct PanelRecorder : TrackPanelComponent::Listener
+    {
+        void trackSelected(int) override {}
+        void trackMuteToggled(int, bool) override {}
+        void trackSoloToggled(int, bool) override {}
+        void trackVolumeChanged(int, float) override {}
+        void trackNoteEditorDisplayChangeRequested(int trackId, bool show, bool editable) override
+        {
+            requests.push_back({trackId, show, editable});
+        }
+        struct Request { int trackId; bool show; bool editable; };
+        std::vector<Request> requests;
+    };
+    TrackPanelComponent panel;
+    PanelRecorder recorder;
+    panel.addListener(&recorder);
+    NoteEditorDisplayButton* eye = nullptr;
+    for (auto* child : panel.getChildren())
+        if (auto* button = dynamic_cast<NoteEditorDisplayButton*>(child)) {
+            eye = button;
+            break;
+        }
+    check(eye != nullptr && eye->onClick != nullptr, "track 1 has an eye button");
+    if (eye == nullptr || eye->onClick == nullptr)
+        return;
+    // Click, then let the host write the state back, three times: hidden -> shown -> editable -> hidden.
+    const NoteEditorDisplayState expected[] = {NoteEditorDisplayState::Visible, NoteEditorDisplayState::Editable,
+                                               NoteEditorDisplayState::Hidden};
+    for (const auto state : expected) {
+        eye->onClick();
+        check(!recorder.requests.empty(), "a click requests a display change");
+        if (recorder.requests.empty())
+            return;
+        const auto request = recorder.requests.back();
+        panel.setTrackNoteEditorDisplay(request.trackId, request.show, request.editable);
+        check(panel.getTrackNoteEditorDisplay(0) == state, "the eye click cycles hidden, shown, editable");
+    }
+    check(recorder.requests.size() == 3 && recorder.requests[1].show && recorder.requests[1].editable,
+          "the second click asks for editable (which implies shown)");
+    check(eye->getTooltip().contains(LOC_RAW("Click to cycle: hidden, shown (reference), editable (select and edit "
+                                             "its notes together with the active track)")),
+          "the tooltip explains the three-state click");
+    panel.removeListener(&recorder);
+}
+
 } // namespace
 
 int main()
@@ -488,12 +708,18 @@ int main()
     testSelectAllAndSingleTrackUnchanged();
     testParameterPanelMixedValues();
     testSnapAndNarrowing();
+    testHarmonyOnCrossTrackSelection();
+    testRobustness();
+    testCaptureSegmentsNotCrossSelectable();
+    testEyeButtonCyclesThreeStates();
     if (failures != 0) {
         std::fprintf(stderr, "PianoRollMultiContentTests: %d failure(s)\n", failures);
         return 1;
     }
     std::puts("PianoRollMultiContentTests passed (click/ctrl/marquee selection across placements, reference "
               "activation, multi-key drag preview and single undo, arrow/Delete across keys, external revision, "
-              "Select All, single-track unchanged, mixed parameter readout and knob edit, snap, narrowing).");
+              "Select All, single-track unchanged, mixed parameter readout and knob edit, snap, narrowing, harmony "
+              "tools on a cross-track selection, external edits/un-flag/delete/undo during a drag, Capture "
+              "segments, three-state eye button).");
     return 0;
 }

@@ -408,7 +408,7 @@ HarmonyMultiPitchCommandResult commitPitchPlansAcrossContents(ContentEditCommand
         for (const auto& shift : plans[i].shifts) {
             if (shift.outOfScale)
                 ++content.outOfScaleCount;
-            if (shift.deltaCents == 0.0 || shift.noteIndex >= snapshot.notes.size())
+            if (std::abs(shift.deltaCents) < 1.0e-9 || shift.noteIndex >= snapshot.notes.size())
                 continue;
             MultiContentPitchTarget target;
             target.key = content.key;
@@ -458,8 +458,8 @@ HarmonyMultiPitchCommandResult commitPitchPlansAcrossContents(ContentEditCommand
             continue;
         const auto& before = keyPlan.before->notes;
         for (std::size_t n = 0; n < before.size() && n < keyPlan.afterNotes.size(); ++n)
-            if (before[n].pitch != keyPlan.afterNotes[n].pitch
-                || before[n].pitchOffset != keyPlan.afterNotes[n].pitchOffset)
+            if (std::abs(before[n].pitch - keyPlan.afterNotes[n].pitch) > 1.0e-6f
+                || std::abs(before[n].pitchOffset - keyPlan.afterNotes[n].pitchOffset) > 1.0e-6f)
                 content.changedNoteIndices.push_back(n);
         if (!content.changedNoteIndices.empty())
             ++result.changedContentCount;
@@ -476,9 +476,14 @@ HarmonyMultiPitchCommandResult commitPitchPlansAcrossContents(ContentEditCommand
     result.commit = edit.commit(plan, options.description);
     switch (result.commit.status) {
         case Status::Applied: result.status = HarmonyCommandStatus::Committed; break;
-        case Status::NoChange: result.status = HarmonyCommandStatus::NoChange; break;
+        case Status::NoChange:
+        case Status::NoTarget: result.status = HarmonyCommandStatus::NoChange; break;
         case Status::StaleRevision: return failWith(HarmonyCommandStatus::StaleContent, result.commit.failedKey);
-        default: return failWith(HarmonyCommandStatus::CommitFailed, result.commit.failedKey);
+        case Status::InvalidSelection:
+        case Status::MissingContent: return failWith(HarmonyCommandStatus::InvalidContent, result.commit.failedKey);
+        case Status::Ready:
+        case Status::Unsupported:
+        case Status::CommitFailed: return failWith(HarmonyCommandStatus::CommitFailed, result.commit.failedKey);
     }
     return result;
 }
