@@ -31,6 +31,10 @@ struct ControlTrackState
     bool visible = false;
     /** Not muted, and soloed or nobody soloes: what OpenTune plays. */
     bool audible = true;
+    /** The note editor shows the track's notes as a read-only reference while another track is edited. */
+    bool showInEditor = false;
+    /** Reserved for cross-track editing; implies showInEditor. */
+    bool editableInEditor = false;
 };
 
 /** The number of track slots, visible or not; 0 without an arrangement. */

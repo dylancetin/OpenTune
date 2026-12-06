@@ -43,6 +43,9 @@ JsonValue trackJson(const StandaloneArrangement& arrangement, int trackId, bool 
     json.appendMember("volumeLinear", controlJsonNumber(std::max(0.0, volume), 6));
     json.appendMember(
         "colour", JsonValue::string("#" + arrangement.getTrackColour(trackId).toDisplayString(false).toStdString()));
+    // Note editor flags (track.set showInEditor/editableInEditor).
+    json.appendMember("showInEditor", JsonValue::boolean(arrangement.isTrackShownInNoteEditor(trackId)));
+    json.appendMember("editableInEditor", JsonValue::boolean(arrangement.isTrackEditableInNoteEditor(trackId)));
     if (!device.running) {
         // No level is measured while no audio device runs; when the device cannot be seen, say why.
         json.appendMember("rmsDb", JsonValue());

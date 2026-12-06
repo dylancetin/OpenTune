@@ -493,7 +493,9 @@ std::string controlTrackStateVersion(ControlOpContext& context)
             .add(arrangement->isTrackSolo(trackId))
             .add(static_cast<double>(arrangement->getTrackVolume(trackId)))
             .add(static_cast<std::uint64_t>(arrangement->getTrackColour(trackId).getARGB()))
-            .add(trackId < visible);
+            .add(trackId < visible)
+            .add(arrangement->isTrackShownInNoteEditor(trackId))
+            .add(arrangement->isTrackEditableInNoteEditor(trackId));
     return hasher.token();
 }
 

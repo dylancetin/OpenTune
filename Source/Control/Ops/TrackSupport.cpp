@@ -40,6 +40,8 @@ std::vector<ControlTrackState> controlCaptureTracks(ControlOpContext& context, i
         track.visible = trackId < visibleCount;
         // As project.get reports it: a track is audible unless it is muted, or another track solos and it does not.
         track.audible = !track.muted && (track.solo || !anySolo);
+        track.showInEditor = arrangement->isTrackShownInNoteEditor(trackId);
+        track.editableInEditor = arrangement->isTrackEditableInNoteEditor(trackId);
         tracks.push_back(track);
     }
     return tracks;

@@ -190,6 +190,12 @@ public:
     {
         return false;
     }
+    /** The note editor flags of a track: shown as a read-only reference, and editable (implies shown). */
+    virtual bool setTrackNoteEditorDisplay(int /*trackId*/, std::optional<bool> /*showInEditor*/,
+                                           std::optional<bool> /*editableInEditor*/)
+    {
+        return false;
+    }
 
     virtual bool transportPlay() { return false; }
     virtual bool transportPause() { return false; }

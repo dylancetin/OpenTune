@@ -69,6 +69,8 @@ public:
     ControlTrackCommandResult deleteTrack(int trackId) override;
     bool setTrackMix(int trackId, std::optional<bool> muted, std::optional<bool> solo,
                      std::optional<double> volumeLinear, std::optional<std::uint32_t> colourRgb) override;
+    bool setTrackNoteEditorDisplay(int trackId, std::optional<bool> showInEditor,
+                                   std::optional<bool> editableInEditor) override;
     bool transportPlay() override;
     bool transportPause() override;
     bool transportStop() override;

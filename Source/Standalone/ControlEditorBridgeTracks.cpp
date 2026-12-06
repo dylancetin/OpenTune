@@ -27,6 +27,12 @@ bool ControlEditorBridge::setTrackMix(int trackId, std::optional<bool> muted, st
     return editor_.setTrackMix(trackId, muted, solo, volumeLinear, colourRgb);
 }
 
+bool ControlEditorBridge::setTrackNoteEditorDisplay(int trackId, std::optional<bool> showInEditor,
+                                                    std::optional<bool> editableInEditor)
+{
+    return editor_.setTrackNoteEditorDisplay(trackId, showInEditor, editableInEditor);
+}
+
 bool ControlEditorBridge::transportPlay()
 {
     editor_.applyTransportPlay();

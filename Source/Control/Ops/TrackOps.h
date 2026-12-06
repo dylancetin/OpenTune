@@ -14,7 +14,11 @@ namespace OpenTune {
  *   (trackMuteToggled, trackSoloToggled, trackVolumeChanged; the colour is set directly, without the colour dialog).
  *   As in the UI there is no undo entry (ui_parity); the revert recipe sets the previous values of the members that
  *   changed. The project is marked as changed. Soloing changes which other tracks are audible, which the result
- *   lists for every track.
+ *   lists for every track. showInEditor and editableInEditor set the note editor flags as the track panel's eye
+ *   button and track menu do (trackNoteEditorDisplayChangeRequested): a shown track's notes appear in the note
+ *   editor as a read-only reference while another track is edited; editableInEditor is reserved for cross-track
+ *   editing and implies showInEditor (showInEditor false clears it; editableInEditor true with showInEditor false
+ *   is INVALID_ARGUMENT).
  * - track.add: shows count more track slots, as the + button does
  *   (TrackPanelComponent::showMoreTracks). The number of shown tracks is project state: since upstream 2c01847 it is
  *   saved with the project, and the panel's change marks the project
@@ -22,7 +26,8 @@ namespace OpenTune {
  *   The + button has no undo and no request restores the previous count: no_upstream_undo, revert null and the warning
  *   IRREVERSIBLE (subject: the first track shown).
  * - track.duplicate: the steps of the track menu's Duplicate Track
- *   (trackDuplicateRequested): mute, solo, volume and colour and a copy of every clip go to the first hidden slot,
+ *   (trackDuplicateRequested): mute, solo, volume, colour, the note editor flags and a copy of every clip go to the
+ *   first hidden slot,
  *   which is then shown. Mode share inserts the clips with the same contents, as OpenTune does (SHARED_CONTENT);
  *   mode clone first gives every clip a content of its own (OpenTuneAudioProcessor::cloneContent(), the function the
  *   clip duplicate of the arrangement uses). A clip waiting to be reclaimed (isRetired) is not copied. No undo entry

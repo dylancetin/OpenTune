@@ -31,9 +31,11 @@ export const arrangementTools = [
   }), 'Copy placement windows or full contents to a track at an absolute timeline start. Read current arrangement revision first.', { destructive: false }),
   tool('track.set', 'tracks.v1', obj({ tracks: z.array(obj({ trackId: track, muted: bool, solo: bool,
     volumeDb: z.number().optional(), volumeLinear: z.number().nonnegative().optional(), colour: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
-  }).refine(v => anyOf(v, ['muted', 'solo', 'volumeDb', 'volumeLinear', 'colour']), 'Provide a track setting.')
-    .refine(v => v.volumeDb === undefined || v.volumeLinear === undefined, 'Supply at most one volume unit.')).min(1).max(64) }),
-  'Set mute, solo, volume and/or colour on existing tracks. Read track IDs first. This API takes no revision parameter.'),
+    showInEditor: bool, editableInEditor: bool,
+  }).refine(v => anyOf(v, ['muted', 'solo', 'volumeDb', 'volumeLinear', 'colour', 'showInEditor', 'editableInEditor']), 'Provide a track setting.')
+    .refine(v => v.volumeDb === undefined || v.volumeLinear === undefined, 'Supply at most one volume unit.')
+    .refine(v => !(v.editableInEditor === true && v.showInEditor === false), 'editableInEditor true implies showInEditor.')).min(1).max(64) }),
+  'Set mute, solo, volume, colour and/or the note editor flags on existing tracks. showInEditor shows the track\'s notes as a read-only reference in the note editor while another track is edited; editableInEditor is reserved for cross-track editing and implies showInEditor. Read track IDs first. This API takes no revision parameter.'),
   tool('track.add', 'tracks.v1', obj({ count: z.number().int().min(1).max(64).optional() }), 'Add tracks through the editor; count defaults to 1.', { destructive: false }),
   tool('track.duplicate', 'tracks.v1', obj({ trackId: track, mode: z.enum(['clone', 'share']).optional() }),
     'Duplicate a track. clone (default) copies content; share reuses content.', { destructive: false }),

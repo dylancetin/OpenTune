@@ -58,6 +58,10 @@ JsonValue trackFields(const ControlTrackState& was, const ControlTrackState& now
     addField(fields, "colour", JsonValue::string(controlColourText(was.colourRgb)),
              JsonValue::string(controlColourText(now.colourRgb)), nullptr);
     addField(fields, "visible", JsonValue::boolean(was.visible), JsonValue::boolean(now.visible), nullptr);
+    addField(fields, "showInEditor", JsonValue::boolean(was.showInEditor), JsonValue::boolean(now.showInEditor),
+             nullptr);
+    addField(fields, "editableInEditor", JsonValue::boolean(was.editableInEditor),
+             JsonValue::boolean(now.editableInEditor), nullptr);
     if (withAudible)
         addField(fields, "audible", JsonValue::boolean(was.audible), JsonValue::boolean(now.audible), nullptr);
     return fields;
@@ -144,6 +148,11 @@ struct TrackSetting
     std::optional<double> volumeDb;
     std::optional<double> volumeLinear;
     std::optional<std::uint32_t> colourRgb;
+    std::optional<bool> showInEditor;
+    std::optional<bool> editableInEditor;
+
+    bool hasMix() const noexcept { return muted || solo || volumeDb || volumeLinear || colourRgb; }
+    bool hasNoteEditorDisplay() const noexcept { return showInEditor || editableInEditor; }
 };
 
 struct SetParams
@@ -207,9 +216,11 @@ bool parseTrackSetting(const JsonValue& item, TrackSetting& out, std::string& wh
     ControlParamReader reader(item);
     std::optional<double> db;
     std::optional<double> linear;
-    if (!reader.onlyMembers({"trackId", "muted", "solo", "volumeDb", "volumeLinear", "colour"})
+    if (!reader.onlyMembers({"trackId", "muted", "solo", "volumeDb", "volumeLinear", "colour", "showInEditor",
+                             "editableInEditor"})
         || !readTrackId(reader, out.trackId) || !readBoolean(reader, "muted", out.muted)
-        || !readBoolean(reader, "solo", out.solo)
+        || !readBoolean(reader, "solo", out.solo) || !readBoolean(reader, "showInEditor", out.showInEditor)
+        || !readBoolean(reader, "editableInEditor", out.editableInEditor)
         || !reader.optionalNumber("volumeDb", -std::numeric_limits<double>::max(), std::numeric_limits<double>::max(),
                                   db)
         || !reader.optionalNumber("volumeLinear", 0.0, std::numeric_limits<double>::max(), linear)) {
@@ -218,6 +229,11 @@ bool parseTrackSetting(const JsonValue& item, TrackSetting& out, std::string& wh
     }
     if (item.size() < 2 || (db && linear)) {
         why = "a track setting needs a member besides trackId, and at most one of volumeDb and volumeLinear";
+        return false;
+    }
+    // editableInEditor implies showInEditor: a track cannot be editable and hidden at once.
+    if (out.editableInEditor.value_or(false) && !out.showInEditor.value_or(true)) {
+        why = "editableInEditor true needs showInEditor true or absent";
         return false;
     }
     out.volumeDb = db;
@@ -293,6 +309,11 @@ JsonValue revertSetting(const ControlTrackState& was, const ControlTrackState& n
     }
     if (was.colourRgb != now.colourRgb)
         setting.appendMember("colour", JsonValue::string(controlColourText(was.colourRgb)));
+    // The editor applies showInEditor before editableInEditor, so both values set the old state back.
+    if (was.showInEditor != now.showInEditor)
+        setting.appendMember("showInEditor", JsonValue::boolean(was.showInEditor));
+    if (was.editableInEditor != now.editableInEditor)
+        setting.appendMember("editableInEditor", JsonValue::boolean(was.editableInEditor));
     return setting;
 }
 
@@ -326,8 +347,12 @@ Result<JsonValue> runSet(ControlOpContext& context, const SetParams& params)
             requested = requestedVolume(setting);
             volumeLinear = requested->linear;
         }
-        if (!bridge->setTrackMix(setting.trackId, setting.muted, setting.solo, volumeLinear, setting.colourRgb))
+        if (setting.hasMix()
+            && !bridge->setTrackMix(setting.trackId, setting.muted, setting.solo, volumeLinear, setting.colourRgb))
             return controlOpError("INTERNAL", "", "the editor did not apply the track settings");
+        if (setting.hasNoteEditorDisplay()
+            && !bridge->setTrackNoteEditorDisplay(setting.trackId, setting.showInEditor, setting.editableInEditor))
+            return controlOpError("INTERNAL", "", "the editor did not apply the note editor settings");
 
         if (requested && requested->linear > static_cast<double>(kMaxTrackVolumeLinear)) {
             const auto appliedLinear = arrangement->getTrackVolume(setting.trackId);
