@@ -50,6 +50,7 @@
 #include "PianoRoll/PianoRollToolHandler.h"
 #include "PianoRoll/InteractionState.h"
 #include "PianoRoll/EqPopupComponent.h"
+#include "PianoRoll/MultiContentInteraction.h"
 #include "TimelineViewportCamera.h"
 #include "TimelineViewportPolicy.h"
 #include "WaveformMipmap.h"
@@ -119,8 +120,9 @@ public:
         virtual void timelineDisplayModeChanged(TimelineDisplayMode mode) { (void)mode; }
         virtual void parameterTargetWillChange(ParameterTargetChangePolicy policy) { (void)policy; }
         virtual void parameterTargetDidChange() {}
-        /** 点击了 Reference（或非主 Editable）placement 的音符：请求把该轨道/placement
-         *  设为活动编辑目标。卷帘自身从不因 ghost 点击切换编辑内容。 */
+        /** 点击了 Reference placement 的音符（或双击 Editable placement 的音符；单击
+         *  Editable 音符是跨轨选择）：请求把该轨道/placement 设为活动编辑目标。
+         *  卷帘自身从不因 ghost 点击切换编辑内容。 */
         virtual void referencePlacementActivationRequested(const ContentKey& contentKey,
                                                            const juce::String& trackKey)
         {
@@ -273,6 +275,17 @@ public:
     void setVibratoRate(float rate) { currentVibratoRate_ = rate; }
     float getCurrentVibratoRate() const { return currentVibratoRate_; }
     bool getSingleSelectedNoteParameters(float& retuneSpeedPercent, float& vibratoDepth, float& vibratoRate) const;
+    /** Knobs whose value differs between the notes of a cross-track selection ("Mixed"). */
+    struct SelectionParameterMixedState {
+        bool retuneSpeed = false;
+        bool vibratoDepth = false;
+        bool vibratoRate = false;
+    };
+    SelectionParameterMixedState getSelectionParameterMixedState() const;
+    /** True when notes of an Editable (non-primary) placement are selected. */
+    bool hasCrossTrackSelection() const noexcept { return multiContent_ != nullptr && multiContent_->active(); }
+    /** The cross-track selection: Editable placements plus the edited content's selected notes. */
+    MultiContentNoteSelection crossTrackSelection() const { return multiContent_->fullSelection(); }
 
     AudioEditingScheme::ParameterEditResult editParameter(AudioEditingScheme::ParameterId id, float value);
     // Accessibility: where the user is in the song while REAPER is paused or stopped
@@ -373,6 +386,7 @@ public:
 
 private:
     friend struct PianoRollComponentTestProbe;
+    friend class MultiContentInteraction;
 
     // ── 保留表面状态快照 ──────────────────────────────────────
     juce::Image staticSurface_;
@@ -619,6 +633,8 @@ private:
     juce::Rectangle<int> getHandDrawPreviewBounds() const;
     juce::Rectangle<int> getLineAnchorPreviewBounds() const;
     void invalidateLiveNotes(const std::vector<Note>& beforeNotes, const std::vector<Note>& afterNotes);
+    /** invalidateLiveNotes for any key: old/new note rectangles through every non-Reference placement of key. */
+    void invalidateLiveNotesForKey(ContentKey key, const std::vector<Note>& beforeNotes, const std::vector<Note>& afterNotes);
     void invalidateSelectionFeedback();
     void invalidateInteractionPreview(const juce::Rectangle<int>& bounds);
     void parameterTargetWillChange(Listener::ParameterTargetChangePolicy policy);
@@ -816,6 +832,8 @@ private:
     
     std::unique_ptr<PianoRollRenderer> renderer_;
     std::unique_ptr<PianoRollToolHandler> toolHandler_;
+    // Cross-track (multi-content) selection and editing; a separate path next to the tool handler.
+    std::unique_ptr<MultiContentInteraction> multiContent_;
     mutable WaveformMipmapCache waveformMipmapCache_;
     // F0 投影点列设备无关缓存（快照/投影/scheme 键控，绘制 pass 末尾裁剪）
     F0VisualCacheStore f0VisualCache_;

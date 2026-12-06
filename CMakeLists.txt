@@ -866,6 +866,9 @@ set(OPENTUNE_COMMON_SOURCES
         Source/Standalone/UI/PianoRoll/PianoRollToolHandler.h
         Source/Standalone/UI/PianoRoll/InteractionState.cpp
         Source/Standalone/UI/PianoRoll/InteractionState.h
+        Source/Standalone/UI/PianoRoll/MultiContentInteraction.cpp
+        Source/Standalone/UI/PianoRoll/MultiContentInteraction.h
+        Source/Standalone/UI/PianoRoll/NotePitchStep.h
         
         Source/Standalone/UI/PianoRoll/EqGraphRenderer.cpp
         Source/Standalone/UI/PianoRoll/EqGraphRenderer.h
