@@ -2208,6 +2208,29 @@ if(OPENTUNE_BUILD_TESTS)
     endif()
     add_test(NAME ManualCorrectionEditTests COMMAND OpenTuneManualCorrectionEditTests)
 
+    add_executable(OpenTuneMultiContentProcessorEditTests
+        Tests/MultiContentProcessorEditTests.cpp
+        Tests/HeadlessEditorFactory.cpp
+    )
+    target_include_directories(OpenTuneMultiContentProcessorEditTests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/Source
+            ${ONNXRUNTIME_INCLUDE_DIR})
+    target_compile_definitions(OpenTuneMultiContentProcessorEditTests PRIVATE
+        JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_USE_CURL=0
+        JucePlugin_Build_Standalone=1)
+    target_link_libraries(OpenTuneMultiContentProcessorEditTests PRIVATE
+        OpenTuneStandalone
+        OpenTuneResources
+        juce::juce_audio_basics
+        juce::juce_gui_basics
+        juce::juce_core
+    )
+    if(MSVC)
+        target_compile_options(OpenTuneMultiContentProcessorEditTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME MultiContentProcessorEditTests COMMAND OpenTuneMultiContentProcessorEditTests)
+
     # PitchLaneVisualPolicy tests — pure standard library, no JUCE linkage
     add_executable(OpenTunePitchLaneVisualPolicyTests
         Tests/PitchLaneVisualPolicyTests.cpp
