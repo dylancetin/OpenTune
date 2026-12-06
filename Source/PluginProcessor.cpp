@@ -1109,6 +1109,8 @@ void OpenTuneAudioProcessor::initializeRuntimeStateOnce()
                 for (std::size_t j = count; j-- > 0;)
                     proc_.setContentTimeGrid(entries[j].key, entries[j].before);
             };
+            // One playback snapshot rebuild for all grids (and for a rollback).
+            ContentEditBatchScope batch(*this);
             for (std::size_t i = 0; i < entries.size(); ++i) {
                 if (!proc_.setContentTimeGrid(entries[i].key, entries[i].after)) {
                     restore(i);
@@ -1122,7 +1124,7 @@ void OpenTuneAudioProcessor::initializeRuntimeStateOnce()
             actions.reserve(entries.size());
             for (const auto& entry : entries)
                 actions.push_back(std::make_unique<TimeGridEditAction>(
-                    proc_.getContentCommands(), entry.key, text, entry.before, entry.after));
+                    proc_.undoCommandsFor(entry.key), entry.key, text, entry.before, entry.after));
             result.undoEntryId = proc_.getUndoManager().addActions(std::move(actions));
             if (result.undoEntryId == 0) {
                 // Undo/redo is running: the history refused the entry, so nothing may stay applied.
@@ -6416,7 +6418,10 @@ bool OpenTuneAudioProcessor::setContentTimeGrid(ContentKey key,
                 return ok;
 #if JucePlugin_Build_Standalone
             // TimeGrid 改变来源视图映射，刷新快照中的冻结几何。
-            if (standaloneArrangement_ != nullptr)
+            // Inside an edit batch the rebuild runs once at the outermost end.
+            if (contentEditBatchDepth_ > 0)
+                contentEditBatchSnapshotRefreshPending_ = true;
+            else if (standaloneArrangement_ != nullptr)
                 standaloneArrangement_->refreshPlaybackSnapshot();
 #endif
 #if !JucePlugin_Build_Standalone

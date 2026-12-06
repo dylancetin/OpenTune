@@ -73,6 +73,8 @@ public:
     TimeGridEditAction* commitTimeGridEdit(
         ContentKey key, std::shared_ptr<const TimeGridSnapshot> before,
         std::shared_ptr<const TimeGridSnapshot> after, const juce::String& description) override;
+    ContentTimeGridMultiCommitResult commitTimeGridEditsUndoable(
+        std::vector<ContentTimeGridEditEntry> entries, const juce::String& description) override;
     std::optional<ContentDetectedKeyEditResult> setDetectedKey(ContentKey key, const DetectedKey& detectedKey) override;
     bool applyPitchShiftState(ContentKey key, const PitchShiftEditState& state) override;
     PitchShiftEditAction* commitPitchShiftEdit(ContentKey key, const PitchShiftSettings& newSettings) override;
