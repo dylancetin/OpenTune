@@ -124,6 +124,31 @@ struct ContentDetectedKeyEditResult {
     bool changed = false;
 };
 
+// ---- Multi-content TimeGrid commit (one undo step across several contents) ----------------------
+
+// One content's TimeGrid edit: commit before -> after (before must be the content's current grid).
+struct ContentTimeGridEditEntry {
+    ContentKey key;
+    std::shared_ptr<const TimeGridSnapshot> before;
+    std::shared_ptr<const TimeGridSnapshot> after;
+};
+
+struct ContentTimeGridMultiCommitResult {
+    enum class Status {
+        Committed,        // every grid applied, one undo entry pushed
+        NothingToCommit,  // no entries
+        InvalidRequest,   // invalid/repeated key, null grid, or undo/redo running (nothing applied)
+        StaleGrid,        // an entry's before is not the content's current grid (nothing applied)
+        CommitFailed      // entry failedIndex was refused; earlier entries were restored
+    };
+    Status status = Status::NothingToCommit;
+    // Id of the single UndoManager entry (a CompositeUndoAction when N > 1).
+    std::uint64_t undoEntryId = 0;
+    std::size_t failedIndex = 0;
+
+    bool committed() const noexcept { return status == Status::Committed; }
+};
+
 // ---- Multi-content commits (one undo step across several contents) ----------------------------------
 
 // One content's part of a multi-content commit: the same arguments as
@@ -304,6 +329,15 @@ public:
         ContentKey key,
         std::shared_ptr<const TimeGridSnapshot> before,
         std::shared_ptr<const TimeGridSnapshot> after,
+        const juce::String& description) = 0;
+
+    // Atomic multi-content TimeGrid commit with ONE undo step (harmony quantize across tracks).
+    // Checks every entry first (unique valid keys, non-null grids, before == current grid), then
+    // applies the grids in order; if one is refused the earlier ones are restored to their before
+    // grid and nothing is pushed. On success one UndoManager::addActions() entry holds one
+    // TimeGridEditAction per key, and the edit-completed notification runs once per key.
+    virtual ContentTimeGridMultiCommitResult commitTimeGridEditsUndoable(
+        std::vector<ContentTimeGridEditEntry> entries,
         const juce::String& description) = 0;
 
     virtual std::optional<ContentDetectedKeyEditResult> setDetectedKey(

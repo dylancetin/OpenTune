@@ -85,6 +85,9 @@ public:
     std::function<bool()> canUndoQuery;
     std::function<bool()> canRedoQuery;
     std::function<std::pair<ContentKey, NoteGeneratorParams>()> noteGenerationContext;
+    // Harmony submenu of the Edit menu (the piano roll's HarmonyActions): items are firstItemId + n.
+    std::function<void(juce::PopupMenu& menu, int firstItemId)> addHarmonyMenu;
+    std::function<bool(int itemId, int firstItemId)> performHarmonyMenuItem;
 
     void refreshLocalizedText();  // 刷新本地化文本
     void setMouseTrailTheme(MouseTrailConfig::TrailTheme theme) { mouseTrailTheme_ = theme; }
@@ -167,6 +170,9 @@ private:
         UiZoom110,
         UiZoom125,
         UiZoom150,
+
+        HarmonyMenuBase = 700,   // 700 + HarmonyActions::Item (reserved up to 700 + HarmonyMenuSize)
+        HarmonyMenuSize = 128,
 
         OpenPreferences = 200,
         OpenHelp = 201,

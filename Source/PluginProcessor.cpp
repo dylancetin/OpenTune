@@ -1079,6 +1079,67 @@ void OpenTuneAudioProcessor::initializeRuntimeStateOnce()
             return actionPtr;
         }
 
+        ContentTimeGridMultiCommitResult commitTimeGridEditsUndoable(
+            std::vector<ContentTimeGridEditEntry> entries,
+            const juce::String& description) override
+        {
+            using Status = ContentTimeGridMultiCommitResult::Status;
+            ContentTimeGridMultiCommitResult result;
+            if (entries.empty())
+                return result;
+            // Check everything before applying anything.
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                const auto& entry = entries[i];
+                result.failedIndex = i;
+                const bool repeated = std::any_of(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(i),
+                                                  [&entry](const ContentTimeGridEditEntry& other) {
+                                                      return other.key == entry.key;
+                                                  });
+                if (!entry.key.isValid() || repeated || entry.before == nullptr || entry.after == nullptr) {
+                    result.status = Status::InvalidRequest;
+                    return result;
+                }
+                const auto current = proc_.getContentSnapshot(entry.key);
+                if (current == nullptr || current->timeGrid != entry.before) {
+                    result.status = Status::StaleGrid;
+                    return result;
+                }
+            }
+            const auto restore = [this, &entries](std::size_t count) {
+                for (std::size_t j = count; j-- > 0;)
+                    proc_.setContentTimeGrid(entries[j].key, entries[j].before);
+            };
+            // One playback snapshot rebuild for all grids (and for a rollback).
+            ContentEditBatchScope batch(*this);
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                if (!proc_.setContentTimeGrid(entries[i].key, entries[i].after)) {
+                    restore(i);
+                    result.status = Status::CommitFailed;
+                    result.failedIndex = i;
+                    return result;
+                }
+            }
+            const auto text = description.isNotEmpty() ? description : LOC_RAW("Edit time grid");
+            std::vector<std::unique_ptr<UndoAction>> actions;
+            actions.reserve(entries.size());
+            for (const auto& entry : entries)
+                actions.push_back(std::make_unique<TimeGridEditAction>(
+                    proc_.undoCommandsFor(entry.key), entry.key, text, entry.before, entry.after));
+            result.undoEntryId = proc_.getUndoManager().addActions(std::move(actions));
+            if (result.undoEntryId == 0) {
+                // Undo/redo is running: the history refused the entry, so nothing may stay applied.
+                restore(entries.size());
+                result.status = Status::InvalidRequest;
+                result.failedIndex = 0;
+                return result;
+            }
+            for (const auto& entry : entries)
+                proc_.notifyContentEditCompleted(entry.key);
+            result.status = Status::Committed;
+            result.failedIndex = 0;
+            return result;
+        }
+
         ContentCommitSnapshot readContentSnapshot(ContentKey key) const override
         {
             return proc_.getContentSnapshot(key);
@@ -6359,7 +6420,10 @@ bool OpenTuneAudioProcessor::setContentTimeGrid(ContentKey key,
                 return ok;
 #if JucePlugin_Build_Standalone
             // TimeGrid 改变来源视图映射，刷新快照中的冻结几何。
-            if (standaloneArrangement_ != nullptr)
+            // Inside an edit batch the rebuild runs once at the outermost end.
+            if (contentEditBatchDepth_ > 0)
+                contentEditBatchSnapshotRefreshPending_ = true;
+            else if (standaloneArrangement_ != nullptr)
                 standaloneArrangement_->refreshPlaybackSnapshot();
 #endif
 #if !JucePlugin_Build_Standalone

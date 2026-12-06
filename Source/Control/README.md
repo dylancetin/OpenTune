@@ -74,6 +74,7 @@
 | 选择 `ui.setSelection` | `ArrangementViewComponent::commitSinglePlacementSelection()`，与一次点击走同一条路径 | `Ops/SelectionOps.cpp` |
 | 工程 `project.*` | `ProjectSession`（原子写、打开结果、当前工程）与 `AppPreferences::clearRecentProjects()` | `Ops/ProjectOps.cpp` |
 | 内容与时格 `content.*` | `ProcessorContentCommands`（`ContentEditCommands` 的产品实现）与产品的时格/分析服务；多内容原子提交 `commitMultiContentUndoable()`（`content.editNotesMulti`，一个撤销条目） | `Ops/ContentEditOps`、`Ops/ContentTuneOps`、`Ops/TimingOps` |
+| 和声工具 `harmony.*` | `Utils/HarmonyTools/HarmonyCommands`（卷帘 Harmony 菜单调用同一组函数）：音级移调、从参考轨复制音高、对齐参考轨时值、跨轨量化（`ContentEditCommands::commitTimeGridEditsUndoable`，多内容一步撤销） | `Ops/HarmonyOps` |
 | 偏好、设备、走带、轨道 | 产品偏好、音频设备与走带/轨道命令 | `Ops/PrefsOps`、`Ops/AudioDeviceOps`、`Ops/TransportOps`、`Ops/TrackOps` |
 | 窗口与引导层 `ui.getState` / `ui.dismiss` / `ui.setWorkspace`、`app.quit` | 产品的模态窗口、引导覆盖层、视图按钮与窗口关闭按钮 | `Ops/UiOps`、`Ops/WorkspaceOps`、`Ops/AppQuitOps` |
 | 导出 `export.start` | 产品的导出 worker 与文件落盘 | `Ops/ExportOps`（作业适配） |
@@ -119,7 +120,8 @@
   `content.shiftTiming`、`content.editTimeGrid`、`edit.undo`、`edit.redo`、`transport.control`、
   `transport.setTempo`、`transport.setLoop`、`arrangement.edit`、`arrangement.copy`、`track.set`、`track.add`、
   `track.duplicate`、`track.delete`、`prefs.set`、`audio.set`、`ui.dismiss`、`ui.setSelection`、
-  `ui.setWorkspace`、`app.quit`。
+  `ui.setWorkspace`、`app.quit`、`harmony.shiftScaleDegree`、`harmony.copyPitchFromReference`、
+  `harmony.alignTimingToReference`、`harmony.quantizeTiming`。
 
 错误码、警告码与 `limits` 字段以 `ControlProtocol` 和各方法的参数校验为准：本文件只描述产品边界，
 不重复契约正文。

@@ -52,6 +52,9 @@ enum class ShortcutId {
     ZoomVerticalOut,
     FitSelectedNotes,
     FitAllNotes,
+    // Harmony tools (piano roll Harmony menu)
+    HarmonyScaleStepUp,
+    HarmonyScaleStepDown,
     Count
 };
 
@@ -509,6 +512,13 @@ inline const ShortcutInfo kShortcutInfos[] = {
     { ShortcutId::FitAllNotes, "shared.shortcuts.fitAllNotes", Loc::Keys::kFitAllNotes,
       kPluginEditorGeneralScope | kPianoRollOpenTuneScope | kPianoRollOpenDyneScope,
       { KeyBinding('0', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier) } },
+    // Shift+Up/Down: free in every piano roll scope (plain, Alt, Ctrl and Ctrl+Shift arrows move pitch).
+    { ShortcutId::HarmonyScaleStepUp, "shared.shortcuts.harmonyScaleStepUp", "Shift Notes Up a Scale Step",
+      kPluginEditorGeneralScope | kPianoRollOpenTuneScope | kPianoRollOpenDyneScope,
+      { KeyBinding(juce::KeyPress::upKey, juce::ModifierKeys::shiftModifier) } },
+    { ShortcutId::HarmonyScaleStepDown, "shared.shortcuts.harmonyScaleStepDown", "Shift Notes Down a Scale Step",
+      kPluginEditorGeneralScope | kPianoRollOpenTuneScope | kPianoRollOpenDyneScope,
+      { KeyBinding(juce::KeyPress::downKey, juce::ModifierKeys::shiftModifier) } },
 };
 
 inline constexpr size_t kShortcutCount = sizeof(kShortcutInfos) / sizeof(kShortcutInfos[0]);

@@ -866,6 +866,8 @@ set(OPENTUNE_COMMON_SOURCES
         Source/Standalone/UI/PianoRoll/PianoRollToolHandler.h
         Source/Standalone/UI/PianoRoll/InteractionState.cpp
         Source/Standalone/UI/PianoRoll/InteractionState.h
+        Source/Standalone/UI/PianoRoll/HarmonyActions.cpp
+        Source/Standalone/UI/PianoRoll/HarmonyActions.h
         
         Source/Standalone/UI/PianoRoll/EqGraphRenderer.cpp
         Source/Standalone/UI/PianoRoll/EqGraphRenderer.h
@@ -1001,6 +1003,8 @@ set(OPENTUNE_COMMON_SOURCES
         Source/Utils/HarmonyTools/TimingAlign.h
         Source/Utils/HarmonyTools/HarmonyPlans.cpp
         Source/Utils/HarmonyTools/HarmonyPlans.h
+        Source/Utils/HarmonyTools/HarmonyCommands.cpp
+        Source/Utils/HarmonyTools/HarmonyCommands.h
         Source/Utils/SilentGapDetector.cpp
         Source/Utils/SilentGapDetector.h
         Source/Utils/TimeCoordinate.cpp
@@ -2099,6 +2103,46 @@ if(OPENTUNE_BUILD_TESTS)
         target_compile_options(OpenTuneHarmonyToolsTests PRIVATE /utf-8 /EHsc)
     endif()
     add_test(NAME HarmonyToolsTests COMMAND OpenTuneHarmonyToolsTests)
+
+    # Harmony tools: the command layer (HarmonyCommands) over a stubbed ContentEditCommands
+    add_executable(OpenTuneHarmonyCommandsTests
+        Tests/HarmonyCommandsTests.cpp
+    )
+    target_include_directories(OpenTuneHarmonyCommandsTests
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source ${CMAKE_CURRENT_SOURCE_DIR}/Tests)
+    target_link_libraries(OpenTuneHarmonyCommandsTests PRIVATE
+        OpenTune
+        juce::juce_audio_basics
+        juce::juce_core
+    )
+    if(MSVC)
+        target_compile_options(OpenTuneHarmonyCommandsTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME HarmonyCommandsTests COMMAND OpenTuneHarmonyCommandsTests)
+
+    # Harmony tools: processor-level integration (standalone clips, product commands, one undo step each)
+    add_executable(OpenTuneHarmonyProcessorTests
+        Tests/HarmonyProcessorTests.cpp
+        Tests/HeadlessEditorFactory.cpp
+    )
+    target_include_directories(OpenTuneHarmonyProcessorTests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/Source
+            ${ONNXRUNTIME_INCLUDE_DIR})
+    target_compile_definitions(OpenTuneHarmonyProcessorTests PRIVATE
+        JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_USE_CURL=0
+        JucePlugin_Build_Standalone=1)
+    target_link_libraries(OpenTuneHarmonyProcessorTests PRIVATE
+        OpenTuneStandalone
+        OpenTuneResources
+        juce::juce_audio_basics
+        juce::juce_gui_basics
+        juce::juce_core
+    )
+    if(MSVC)
+        target_compile_options(OpenTuneHarmonyProcessorTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME HarmonyProcessorTests COMMAND OpenTuneHarmonyProcessorTests)
 
     # VolumeEnvelope region-gain planner + undo action tests — pure planner, no plugin runtime
     add_executable(OpenTuneVolumeEnvelopeRegionEditTests

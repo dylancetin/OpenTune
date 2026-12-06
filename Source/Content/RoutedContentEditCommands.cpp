@@ -148,6 +148,18 @@ TimeGridEditAction* RoutedContentEditCommands::commitTimeGridEdit(
         : nullptr;
 }
 
+ContentTimeGridMultiCommitResult RoutedContentEditCommands::commitTimeGridEditsUndoable(
+    std::vector<ContentTimeGridEditEntry> entries, const juce::String& description)
+{
+    auto* target = delegate();
+    if (target == nullptr) {
+        ContentTimeGridMultiCommitResult result;
+        result.status = ContentTimeGridMultiCommitResult::Status::InvalidRequest;
+        return result;
+    }
+    return target->commitTimeGridEditsUndoable(std::move(entries), description);
+}
+
 std::optional<ContentDetectedKeyEditResult> RoutedContentEditCommands::setDetectedKey(
     ContentKey key, const DetectedKey& detectedKey)
 {

@@ -9,8 +9,9 @@ import { contentTools } from './tools/content.js';
 import { arrangementTools } from './tools/arrangement.js';
 import { applicationTools } from './tools/application.js';
 import { jobTools } from './tools/jobs.js';
+import { harmonyTools } from './tools/harmony.js';
 
-export const tools = [...readTools, ...contentTools, ...arrangementTools, ...applicationTools, ...jobTools];
+export const tools = [...readTools, ...contentTools, ...arrangementTools, ...applicationTools, ...jobTools, ...harmonyTools];
 const object = z.record(z.string(), z.unknown());
 const errorSchema = z.union([
   z.object({ source: z.literal('otcp'), code: z.number(), message: z.string(), data: z.unknown().optional() }),
