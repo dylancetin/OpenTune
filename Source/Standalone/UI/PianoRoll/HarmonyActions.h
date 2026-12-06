@@ -14,6 +14,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -68,6 +69,15 @@ public:
         std::function<void(const ContentCommitSnapshot&)> applyCommittedNotes;
         /** A time-grid commit succeeded. */
         std::function<void()> timeGridCommitted;
+        /** The cross-track selection (selected notes on Editable placements plus the edited
+            content's selected notes); empty when no note of another content is selected. When
+            set, every tool acts on exactly this selection, across contents, as one undo step. */
+        std::function<MultiContentNoteSelection()> getCrossTrackSelection;
+        /** A cross-track pitch commit succeeded: install the committed snapshots and re-select the
+            notes of `selection` (made from the `before` snapshots). */
+        std::function<void(const MultiContentEditResult& result, const MultiContentNoteSelection& selection,
+                           const std::map<ContentKey, ContentCommitSnapshot>& before)>
+            applyMultiContentResult;
         /** Spoken feedback for screen readers. */
         std::function<void(const juce::String&)> announce;
     };
@@ -111,6 +121,26 @@ public:
     juce::String lastHint() const;
 
 private:
+    /** The contents of a cross-track selection, read once. */
+    struct CrossTrack
+    {
+        MultiContentNoteSelection selection;
+        std::vector<HarmonyTools::HarmonyPitchTarget> targets; // selection key order
+        std::map<ContentKey, ContentCommitSnapshot> before;
+        bool stale = false; // a selected content changed or lost its placement since it was selected
+    };
+    /** nullopt when there is no cross-track selection (the single-content path applies). */
+    std::optional<CrossTrack> crossTrack(const HarmonyTools::HarmonyPlacedContent& edited,
+                                         const std::vector<ReferencePlacement>& ghosts) const;
+    ScaleSnapConfig scaleFor(ContentKey key, const EditableContentSnapshot& snapshot, ContentKey editedKey) const;
+    /** chosenReferences() without the contents of the cross-track selection. */
+    std::vector<HarmonyTools::HarmonyPlacedContent> referencesOutside(const std::vector<ReferencePlacement>& ghosts,
+                                                                      const CrossTrack& crossTrack) const;
+    void alignCrossTrack(ContentEditCommands& commands, const CrossTrack& crossTrack,
+                         const std::vector<HarmonyTools::HarmonyPlacedContent>& references, double strength,
+                         const HarmonyTools::HarmonyTimingCommandOptions& options);
+    void finishCrossTrackPitch(const HarmonyTools::HarmonyMultiPitchCommandResult& result, const CrossTrack& crossTrack,
+                               bool copy);
     std::vector<HarmonyTools::HarmonyPlacedContent> chosenReferences(const std::vector<ReferencePlacement>& ghosts) const;
     std::optional<std::vector<std::size_t>> selection() const;
     void hint(const juce::String& text);

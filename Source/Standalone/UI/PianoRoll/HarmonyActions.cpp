@@ -2,6 +2,7 @@
 #include "HarmonyActions.h"
 
 #include "../../../Utils/LocalizationManager.h"
+#include "../../../Utils/ScaleUiMapping.h"
 #include "../UIColors.h"
 
 #include <algorithm>
@@ -173,6 +174,108 @@ std::vector<HarmonyPlacedContent> HarmonyActions::chosenReferences(const std::ve
     return references;
 }
 
+std::optional<HarmonyActions::CrossTrack> HarmonyActions::crossTrack(const HarmonyPlacedContent& edited,
+                                                                      const std::vector<ReferencePlacement>& ghosts) const
+{
+    if (!context_.getCrossTrackSelection)
+        return std::nullopt;
+    CrossTrack crossTrack;
+    crossTrack.selection = context_.getCrossTrackSelection();
+    if (crossTrack.selection.empty())
+        return std::nullopt;
+    for (const auto& [key, entry] : crossTrack.selection.entries()) {
+        HarmonyPitchTarget target;
+        if (key == edited.key) {
+            target.content = edited;
+        } else {
+            // A content shown on two tracks is one key: the first placement places it.
+            for (const auto& ghost : ghosts)
+                if (ghost.content.key == key && ghost.content.isValid()) {
+                    target.content = ghost.content;
+                    break;
+                }
+        }
+        const auto& snapshot = target.content.snapshot;
+        if (!target.content.isValid() || snapshot->notesRevision != entry.expectedNotesRevision) {
+            crossTrack.stale = true;
+            return crossTrack;
+        }
+        for (const int index : entry.noteIndices)
+            if (index >= 0)
+                target.selection.push_back(static_cast<std::size_t>(index));
+        target.scale = scaleFor(key, *snapshot, edited.key);
+        crossTrack.before[key] = snapshot;
+        crossTrack.targets.push_back(std::move(target));
+    }
+    return crossTrack;
+}
+
+ScaleSnapConfig HarmonyActions::scaleFor(ContentKey key, const EditableContentSnapshot& snapshot, ContentKey editedKey) const
+{
+    // The edited content uses the editor's scale (as its single-content command); another content
+    // uses its own key (as the Control API's clipKey), or the editor's scale when it has none.
+    const auto editorScale = context_.getScale ? context_.getScale() : std::nullopt;
+    if (key == editedKey || snapshot.detectedKey.origin == Origin::Unset)
+        return harmonyScaleOrChromatic(editorScale);
+    return harmonyScaleOrChromatic(makeScaleSnapConfig(snapshot.detectedKey));
+}
+
+std::vector<HarmonyPlacedContent> HarmonyActions::referencesOutside(const std::vector<ReferencePlacement>& ghosts,
+                                                                    const CrossTrack& crossTrack) const
+{
+    std::vector<HarmonyPlacedContent> references;
+    for (auto& reference : chosenReferences(ghosts))
+        if (crossTrack.before.count(reference.key) == 0)
+            references.push_back(std::move(reference));
+    return references;
+}
+
+void HarmonyActions::finishCrossTrackPitch(const HarmonyMultiPitchCommandResult& result, const CrossTrack& crossTrack,
+                                           bool copy)
+{
+    juce::StringArray lines;
+    lines.add(Loc::format(copy ? LOC_RAW("Pitch copied to {0} notes on {1} tracks.")
+                               : LOC_RAW("{0} notes shifted on {1} tracks."),
+                          count(result.changedNoteCount), count(result.changedContentCount)));
+    if (result.outOfScaleCount > 0)
+        lines.add(Loc::format(copy ? LOC_RAW("{0} reference notes were out of scale.")
+                                   : LOC_RAW("{0} notes were out of scale and kept their distance to the scale."),
+                              count(result.outOfScaleCount)));
+    if (result.skipped.noOverlappingReference > 0)
+        lines.add(Loc::format(LOC_RAW("{0} notes have no reference note and were left unchanged."),
+                              count(result.skipped.noOverlappingReference)));
+    if (result.skipped.noPitch > 0)
+        lines.add(Loc::format(LOC_RAW("{0} unvoiced notes were skipped."), count(result.skipped.noPitch)));
+    const auto text = lines.joinIntoString("\n");
+
+    switch (result.status) {
+        case HarmonyCommandStatus::Committed:
+            if (context_.applyMultiContentResult)
+                context_.applyMultiContentResult(result.commit, crossTrack.selection, crossTrack.before);
+            if (copy || result.outOfScaleCount > 0 || result.skipped.noOverlappingReference > 0
+                || result.skipped.noPitch > 0)
+                hint(text);
+            else if (context_.announce)
+                context_.announce(text);
+            break;
+        case HarmonyCommandStatus::NoReference:
+            hint(LOC_RAW("Show the lead's track in the note editor to use it as the reference."));
+            break;
+        case HarmonyCommandStatus::NoNotes:
+            hint(LOC_RAW("No notes to edit."));
+            break;
+        case HarmonyCommandStatus::NoChange:
+            hint(copy && result.skipped.noOverlappingReference > 0 ? text : LOC_RAW("Nothing to change."));
+            break;
+        case HarmonyCommandStatus::Unavailable:
+        case HarmonyCommandStatus::InvalidContent:
+        case HarmonyCommandStatus::StaleContent:
+        case HarmonyCommandStatus::CommitFailed:
+            hint(LOC_RAW("The harmony edit could not be applied."));
+            break;
+    }
+}
+
 juce::PopupMenu HarmonyActions::buildMenu(int firstItemId, const KeyShortcutConfig::KeyShortcutSettings* shortcuts)
 {
     const auto id = [firstItemId](Item item) { return firstItemId + static_cast<int>(item); };
@@ -257,8 +360,11 @@ juce::PopupMenu HarmonyActions::buildMenu(int firstItemId, const KeyShortcutConf
     if (quantizeAvailable) {
         const bool gridKnown = context_.getGridStepSeconds && context_.getGridStepSeconds() > 0.0;
         juce::PopupMenu quantizeMenu;
-        quantizeMenu.addSectionHeader(hasEditableGhost ? LOC_RAW("This track and the editable tracks")
-                                                       : LOC_RAW("This track (mark tracks editable to include them)"));
+        const bool crossTrackSelected =
+            context_.getCrossTrackSelection && !context_.getCrossTrackSelection().empty();
+        quantizeMenu.addSectionHeader(crossTrackSelected ? LOC_RAW("The selected notes on every track")
+                                      : hasEditableGhost ? LOC_RAW("This track and the editable tracks")
+                                                         : LOC_RAW("This track (mark tracks editable to include them)"));
         for (std::size_t i = 0; i < 4; ++i)
             quantizeMenu.addItem(id(static_cast<Item>(static_cast<int>(Item::QuantizeGrid25) + static_cast<int>(i))),
                                  Loc::format(LOC_RAW("To Grid, Strength {0}"), percent(kStrengths[i])),
@@ -366,6 +472,17 @@ void HarmonyActions::shiftByScaleSteps(ScaleStepShift shift)
     HarmonyPitchCommandOptions options;
     options.correctionParams = context_.getCorrectionParams ? context_.getCorrectionParams() : NoteGeneratorParams{};
     options.description = harmonyToolDescription(HarmonyTool::ShiftByScaleDegree);
+    const auto ghosts = context_.getReferencePlacements ? context_.getReferencePlacements()
+                                                        : std::vector<ReferencePlacement>{};
+    if (const auto cross = crossTrack(edited, ghosts)) {
+        if (cross->stale) {
+            hint(LOC_RAW("The harmony edit could not be applied."));
+            return;
+        }
+        finishCrossTrackPitch(shiftNotesByScaleStepsAcrossContents(*commands, cross->targets, shift, options), *cross,
+                              false);
+        return;
+    }
     const auto scale = harmonyScaleOrChromatic(context_.getScale ? context_.getScale() : std::nullopt);
     const auto result =
         shiftNotesByScaleSteps(*commands, edited.key, *edited.snapshot, selection(), shift, scale, options);
@@ -410,6 +527,17 @@ void HarmonyActions::copyPitchFromReference(ScaleStepShift shift)
     CopyPitchOptions copy;
     copy.shift = shift;
     copy.matchReferenceCents = matchExactCents_;
+    if (const auto cross = crossTrack(edited, ghosts)) {
+        // The references are the shown tracks that are not part of the selection.
+        if (cross->stale) {
+            hint(LOC_RAW("The harmony edit could not be applied."));
+            return;
+        }
+        finishCrossTrackPitch(HarmonyTools::copyPitchFromReferenceAcrossContents(
+                                  *commands, cross->targets, referencesOutside(ghosts, *cross), copy, options),
+                              *cross, true);
+        return;
+    }
     const auto scale = harmonyScaleOrChromatic(context_.getScale ? context_.getScale() : std::nullopt);
     const auto result = HarmonyTools::copyPitchFromReference(*commands, edited, selection(), chosenReferences(ghosts),
                                                              scale, copy, options);
@@ -451,6 +579,10 @@ void HarmonyActions::alignTimingToReference(double strength)
                                                         : std::vector<ReferencePlacement>{};
     HarmonyTimingCommandOptions options;
     options.description = harmonyToolDescription(HarmonyTool::AlignTimingToReference);
+    if (const auto cross = crossTrack(edited, ghosts)) {
+        alignCrossTrack(*commands, *cross, referencesOutside(ghosts, *cross), strength, options);
+        return;
+    }
     const auto result = HarmonyTools::alignTimingToReference(*commands, edited, selection(), chosenReferences(ghosts),
                                                              strength, alignEnds_, options);
     switch (result.status) {
@@ -497,22 +629,39 @@ void HarmonyActions::quantizeTiming(bool toReferenceStarts, double strength)
                                                         : std::vector<ReferencePlacement>{};
     // Targets: the edited content (its selection) and every Editable ghost (all its notes), one entry per content.
     // The chosen reference track is never a target.
-    std::vector<HarmonyQuantizeTarget> targets{{edited, selection()}};
-    std::set<ContentKey> keys{edited.key};
-    for (const auto& ghost : ghosts)
-        if (ghost.role == PlacementRole::Editable && ghost.content.isValid()
-            && (referenceTrackKey_.isEmpty() || ghost.trackKey != referenceTrackKey_ || !toReferenceStarts)
-            && keys.insert(ghost.content.key).second)
-            targets.push_back({ghost.content, std::nullopt});
+    // With a cross-track selection the targets are exactly the selected notes of each content.
+    std::vector<HarmonyQuantizeTarget> targets;
+    std::set<ContentKey> keys;
+    const auto cross = crossTrack(edited, ghosts);
+    if (cross.has_value()) {
+        if (cross->stale) {
+            hint(LOC_RAW("The harmony edit could not be applied."));
+            return;
+        }
+        for (const auto& target : cross->targets)
+            if (!target.selection.empty() && keys.insert(target.content.key).second)
+                targets.push_back({target.content, target.selection});
+    } else {
+        targets.push_back({edited, selection()});
+        keys.insert(edited.key);
+        for (const auto& ghost : ghosts)
+            if (ghost.role == PlacementRole::Editable && ghost.content.isValid()
+                && (referenceTrackKey_.isEmpty() || ghost.trackKey != referenceTrackKey_ || !toReferenceStarts)
+                && keys.insert(ghost.content.key).second)
+                targets.push_back({ghost.content, std::nullopt});
+    }
 
     TimingQuantizeGrid grid;
     if (toReferenceStarts) {
         std::vector<HarmonyPlacedContent> references;
-        for (const auto& ghost : ghosts)
-            if (ghost.content.isValid() && keys.count(ghost.content.key) == 0
-                && (referenceTrackKey_.isEmpty() ? ghost.role == PlacementRole::Reference
-                                                 : ghost.trackKey == referenceTrackKey_))
-                references.push_back(ghost.content);
+        if (cross.has_value())
+            references = referencesOutside(ghosts, *cross);
+        else
+            for (const auto& ghost : ghosts)
+                if (ghost.content.isValid() && keys.count(ghost.content.key) == 0
+                    && (referenceTrackKey_.isEmpty() ? ghost.role == PlacementRole::Reference
+                                                     : ghost.trackKey == referenceTrackKey_))
+                    references.push_back(ghost.content);
         const auto starts = referenceStartsOf(collectReferenceNotes(references));
         if (starts.empty()) {
             hint(LOC_RAW("Show the lead's track in the note editor to use it as the reference."));
@@ -548,6 +697,53 @@ void HarmonyActions::quantizeTiming(bool toReferenceStarts, double strength)
             hint(LOC_RAW("No notes to edit."));
             break;
         case HarmonyCommandStatus::NoReference:
+        case HarmonyCommandStatus::InvalidContent:
+        case HarmonyCommandStatus::StaleContent:
+        case HarmonyCommandStatus::CommitFailed:
+            hint(LOC_RAW("The harmony edit could not be applied."));
+            break;
+    }
+}
+
+void HarmonyActions::alignCrossTrack(ContentEditCommands& commands, const CrossTrack& cross,
+                                     const std::vector<HarmonyPlacedContent>& references, double strength,
+                                     const HarmonyTimingCommandOptions& options)
+{
+    if (cross.stale) {
+        hint(LOC_RAW("The harmony edit could not be applied."));
+        return;
+    }
+    std::vector<HarmonyQuantizeTarget> targets;
+    for (const auto& target : cross.targets)
+        if (!target.selection.empty())
+            targets.push_back({target.content, target.selection});
+    const auto result =
+        alignTimingToReferenceAcrossContents(commands, targets, references, strength, alignEnds_, options);
+    switch (result.status) {
+        case HarmonyCommandStatus::Committed: {
+            if (context_.timeGridCommitted)
+                context_.timeGridCommitted();
+            juce::StringArray lines;
+            lines.add(Loc::format(LOC_RAW("Timing aligned to the reference on {0} tracks ({1})."),
+                                  count(result.changedContentCount), percent(strength)));
+            if (result.notesWithoutReference > 0)
+                lines.add(Loc::format(LOC_RAW("{0} notes have no reference note and were left unchanged."),
+                                      count(result.notesWithoutReference)));
+            hint(lines.joinIntoString("\n"));
+            break;
+        }
+        case HarmonyCommandStatus::Unavailable:
+            hint(LOC_RAW("Timing tools are not available for this clip."));
+            break;
+        case HarmonyCommandStatus::NoReference:
+            hint(LOC_RAW("Show the lead's track in the note editor to use it as the reference."));
+            break;
+        case HarmonyCommandStatus::NoChange:
+            hint(LOC_RAW("The timing already matches the reference."));
+            break;
+        case HarmonyCommandStatus::NoNotes:
+            hint(LOC_RAW("No notes to edit."));
+            break;
         case HarmonyCommandStatus::InvalidContent:
         case HarmonyCommandStatus::StaleContent:
         case HarmonyCommandStatus::CommitFailed:

@@ -74,6 +74,10 @@ public:
     void narrowToPrimary();
     /** Drops every other key without notifications (content/placement resets). */
     void reset();
+    /** The placements changed (a track was hidden, un-flagged Editable or deleted): a drag over
+        a content that is no longer Editable is cancelled (it would edit a content the user can no
+        longer see as editable), then stale keys are dropped. */
+    void placementsChanged();
 
     // ── Mouse (the component calls these around its tool handler) ──
     /** Before the tool handler. True: the press belongs to this class (no tool). */
@@ -118,6 +122,14 @@ public:
     };
     std::optional<ParameterReadout> parameterReadout() const;
     MultiContentCapabilities capabilities() const;
+    /** Adopts a multi-content commit made elsewhere (the Harmony menu): installs the committed
+        snapshots and re-selects the notes of `selection` (made from the `before` snapshots). */
+    void adoptCommittedResult(const MultiContentEditResult& result, const MultiContentNoteSelection& selection,
+                              const std::map<ContentKey, std::shared_ptr<const EditableContentSnapshot>>& before)
+    {
+        if (result.applied())
+            adoptResult(result, &selection, before);
+    }
 
     // ── Drawing ──
     /** Notes-only drag preview of key, or nullptr. */

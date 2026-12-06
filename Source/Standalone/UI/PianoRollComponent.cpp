@@ -3981,6 +3981,9 @@ bool PianoRollComponent::applyTimelineContentPlacements(std::vector<TimelineCont
     if (primaryChanged)
         userScrollHold_ = false;
     updateScrollBars();
+    // Cross-track selection: Editable placements may have gone (track hidden, un-flagged, deleted).
+    if (multiContent_ != nullptr)
+        multiContent_->placementsChanged();
     return true;
 }
 
@@ -7472,6 +7475,14 @@ HarmonyActions::Context PianoRollComponent::buildHarmonyContext()
             lastKnownTimeGridRevision_ = snap->timeGridRevision;
         requestContentRedraw();
         listeners_.call([](Listener& listener) { listener.contentEdited(); });
+    };
+    context.getCrossTrackSelection = [this]() {
+        return multiContent_->active() ? multiContent_->fullSelection() : MultiContentNoteSelection{};
+    };
+    context.applyMultiContentResult = [this](const MultiContentEditResult& result,
+                                             const MultiContentNoteSelection& selection,
+                                             const std::map<ContentKey, ContentCommitSnapshot>& before) {
+        multiContent_->adoptCommittedResult(result, selection, before);
     };
     context.announce = [this](const juce::String& text) { announceForAccessibility(text); };
     return context;

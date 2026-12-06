@@ -111,6 +111,26 @@ void MultiContentInteraction::reset()
     ownsPress_ = false;
 }
 
+void MultiContentInteraction::placementsChanged()
+{
+    if (drag_.has_value()) {
+        std::set<ContentKey> editableKeys;
+        for (const auto* placement : editablePlacements())
+            editableKeys.insert(placement->contentKey);
+        const auto primary = owner_.editedContentKey_;
+        const bool lost = std::any_of(drag_->selection.entries().begin(), drag_->selection.entries().end(),
+                                      [&](const auto& entry) {
+                                          return entry.first != primary && editableKeys.count(entry.first) == 0;
+                                      });
+        if (!lost)
+            return;
+        // The release then commits nothing (ownsPress_ stays set, so the tool never sees it).
+        cancelDrag();
+        owner_.requestContentRedraw();
+    }
+    validate();
+}
+
 void MultiContentInteraction::selectionWillChange()
 {
     owner_.parameterTargetWillChange(PianoRollComponent::Listener::ParameterTargetChangePolicy::Commit);
@@ -269,6 +289,9 @@ bool MultiContentInteraction::mouseDown(const juce::MouseEvent& e)
     if (!owner_.readContentSnapshot_)
         return false;
     validate();
+    // No cross-track selection and nothing Editable shown: the single-content path, untouched.
+    if (others_.empty() && editablePlacements().empty())
+        return false;
 
     const bool toggle = e.mods.isCtrlDown() || e.mods.isCommandDown();
     const bool extend = e.mods.isShiftDown();
