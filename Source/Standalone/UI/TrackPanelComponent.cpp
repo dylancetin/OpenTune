@@ -76,6 +76,94 @@ void MuteSoloIconButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsH
     g.drawText(iconText, getLocalBounds().toFloat(), juce::Justification::centred);
 }
 
+// NoteEditorDisplayButton implementation
+NoteEditorDisplayButton::NoteEditorDisplayButton()
+    : juce::Button("NoteEditorDisplay")
+{
+    setWantsKeyboardFocus(true);
+    refreshAccessibleText();
+}
+
+void NoteEditorDisplayButton::setDisplayState(NoteEditorDisplayState state)
+{
+    if (state_ == state)
+        return;
+    state_ = state;
+    setToggleState(state != NoteEditorDisplayState::Hidden, juce::dontSendNotification);
+    refreshAccessibleText();
+    repaint();
+}
+
+void NoteEditorDisplayButton::setAccentColour(juce::Colour colour)
+{
+    if (accent_ == colour)
+        return;
+    accent_ = colour;
+    repaint();
+}
+
+void NoteEditorDisplayButton::refreshAccessibleText()
+{
+    setTitle(LOC(kShowInNoteEditor));
+    switch (state_) {
+        case NoteEditorDisplayState::Hidden:   setDescription(LOC(kNoteEditorDisplayHidden)); break;
+        case NoteEditorDisplayState::Visible:  setDescription(LOC(kNoteEditorDisplayVisible)); break;
+        case NoteEditorDisplayState::Editable: setDescription(LOC(kNoteEditorDisplayEditable)); break;
+    }
+}
+
+juce::String NoteEditorDisplayButton::getTooltip()
+{
+    juce::String stateText;
+    switch (state_) {
+        case NoteEditorDisplayState::Hidden:   stateText = LOC(kNoteEditorDisplayHidden); break;
+        case NoteEditorDisplayState::Visible:  stateText = LOC(kNoteEditorDisplayVisible); break;
+        case NoteEditorDisplayState::Editable: stateText = LOC(kNoteEditorDisplayEditable); break;
+    }
+    return LOC(kNoteEditorDisplayTooltip) + " (" + stateText + ")";
+}
+
+void NoteEditorDisplayButton::paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
+{
+    auto bounds = getLocalBounds().toFloat().reduced(1.0f);
+    const bool on = state_ != NoteEditorDisplayState::Hidden;
+
+    if (shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown || on) {
+        const float alpha = shouldDrawButtonAsDown ? 0.28f : (on ? 0.16f : 0.10f);
+        g.setColour((on ? accent_ : UIColors::textPrimary).withAlpha(alpha));
+        g.fillRoundedRectangle(bounds, 3.0f);
+    }
+
+    // 眼睛：两段弧围成杏仁形 + 瞳孔
+    const auto c = bounds.getCentre();
+    const float halfW = juce::jmin(bounds.getWidth() * 0.42f, 9.0f);
+    const float halfH = halfW * 0.55f;
+    juce::Path eye;
+    eye.startNewSubPath(c.x - halfW, c.y);
+    eye.quadraticTo(c.x, c.y - halfH * 2.0f, c.x + halfW, c.y);
+    eye.quadraticTo(c.x, c.y + halfH * 2.0f, c.x - halfW, c.y);
+    eye.closeSubPath();
+
+    const auto ink = on ? accent_.withAlpha(1.0f) : UIColors::textPrimary.withAlpha(0.45f);
+    g.setColour(ink);
+    g.strokePath(eye, juce::PathStrokeType(1.3f));
+    const float pupil = halfH * 0.9f;
+    if (on)
+        g.fillEllipse(c.x - pupil, c.y - pupil, pupil * 2.0f, pupil * 2.0f);
+    else
+        g.drawEllipse(c.x - pupil, c.y - pupil, pupil * 2.0f, pupil * 2.0f, 1.0f);
+
+    if (state_ == NoteEditorDisplayState::Hidden) {
+        // 斜线：隐藏
+        g.drawLine(c.x - halfW, c.y + halfH * 1.4f, c.x + halfW, c.y - halfH * 1.4f, 1.3f);
+    } else if (state_ == NoteEditorDisplayState::Editable) {
+        // 右下角小铅笔：可编辑
+        const float bx = bounds.getRight() - 3.0f;
+        const float by = bounds.getBottom() - 3.0f;
+        g.drawLine(bx - 6.0f, by, bx, by - 6.0f, 2.0f);
+    }
+}
+
 TrackPanelComponent::TrackPanelComponent()
 {
     // 初始化所有12条轨道 - 紧凑模式：只保留S/M按钮和音量旋钮（带环形LED电平表）
@@ -93,6 +181,10 @@ TrackPanelComponent::TrackPanelComponent()
         track.soloButton.onClick = [this, i] { onSoloToggled(i); };
         addAndMakeVisible(track.soloButton);
 
+        // 音符编辑器显示（眼睛）：点击切换 隐藏↔显示；可编辑状态经轨道菜单设置
+        track.noteEditorButton.onClick = [this, i] { onNoteEditorDisplayClicked(i); };
+        addAndMakeVisible(track.noteEditorButton);
+
         // Volume slider (Knob)
         track.volumeSlider.setSliderStyle(juce::Slider::RotaryVerticalDrag);
         track.volumeSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -108,6 +200,7 @@ TrackPanelComponent::TrackPanelComponent()
         bool visible = (i < visibleTrackCount_);
         track.muteButton.setVisible(visible);
         track.soloButton.setVisible(visible);
+        track.noteEditorButton.setVisible(visible);
         track.volumeSlider.setVisible(visible);
         track.levelMeter.setVisible(visible);
     }
@@ -125,6 +218,7 @@ TrackPanelComponent::TrackPanelComponent()
             float saturation = 0.5f + random.nextFloat() * 0.3f;
             float brightness = 0.7f + random.nextFloat() * 0.3f;
             trackColors_[i] = juce::Colour::fromHSV(hue, saturation, brightness, 1.0f);
+            tracks_[i].noteEditorButton.setAccentColour(trackColors_[i]);
         }
     }
 
@@ -466,6 +560,7 @@ void TrackPanelComponent::resized()
         // 更新控件可见性（紧凑模式：只保留S/M按钮和音量旋钮+电平表）
         track.muteButton.setVisible(visible);
         track.soloButton.setVisible(visible);
+        track.noteEditorButton.setVisible(visible);
         track.volumeSlider.setVisible(visible);
         track.levelMeter.setVisible(visible);
         
@@ -483,12 +578,13 @@ void TrackPanelComponent::resized()
         
         // 控件尺寸固定不变
         const int btnSize = 28;      // M/S按钮尺寸
+        const int eyeWidth = 20;     // 音符编辑器显示按钮宽度
         const int meterSize = 52;    // 电平表外环直径
         const int knobSize = 40;     // 旋钮直径
-        const int gap = 6;           // 控件间距
+        const int gap = 4;           // 控件间距
         
-        // 计算总宽度：S按钮 + 间距 + M按钮 + 间距 + 电平表
-        int totalWidth = btnSize + gap + btnSize + gap + meterSize;
+        // 计算总宽度：电平表 + 间距 + M按钮 + 间距 + S按钮 + 间距 + 眼睛按钮
+        int totalWidth = meterSize + gap + btnSize + gap + btnSize + gap + eyeWidth;
         int startX = cardBounds.getX() + (cardBounds.getWidth() - totalWidth) / 2;
         int centerY = cardBounds.getCentreY();
         
@@ -508,6 +604,10 @@ void TrackPanelComponent::resized()
         // Solo按钮（最右）
         int soloX = muteX + btnSize + gap;
         track.soloButton.setBounds(soloX, centerY - btnSize / 2, btnSize, btnSize);
+
+        // 音符编辑器显示按钮（最右）
+        int eyeX = soloX + btnSize + gap;
+        track.noteEditorButton.setBounds(eyeX, centerY - btnSize / 2, eyeWidth, btnSize);
     }
     
     // +号按钮布局 - 放在最后一个可见轨道下方
@@ -611,6 +711,13 @@ void TrackPanelComponent::showTrackMenu(int trackIndex, const juce::PopupMenu::O
     menu.addSubMenu(LOC(kTrackColor), colorSub);
 
     menu.addSeparator();
+    {
+        const auto display = getTrackNoteEditorDisplay(trackIndex);
+        menu.addItem(6, LOC(kShowInNoteEditor), true, display != NoteEditorDisplayState::Hidden);
+        menu.addItem(7, LOC(kEditableInNoteEditor), true, display == NoteEditorDisplayState::Editable);
+    }
+
+    menu.addSeparator();
     menu.addItem(5, LOC(kDeleteTrack));
 
     menu.showMenuAsync(options,
@@ -623,6 +730,21 @@ void TrackPanelComponent::showTrackMenu(int trackIndex, const juce::PopupMenu::O
                 case 3: safeThis->listeners_.call([trackIndex](Listener& l) { l.trackColorChangeRequested(trackIndex); }); break;
                 case 4: safeThis->listeners_.call([trackIndex](Listener& l) { l.trackColorRandomizeRequested(trackIndex); }); break;
                 case 5: safeThis->listeners_.call([trackIndex](Listener& l) { l.trackDeleteRequested(trackIndex); }); break;
+                case 6: {
+                    const bool show = safeThis->getTrackNoteEditorDisplay(trackIndex) == NoteEditorDisplayState::Hidden;
+                    safeThis->listeners_.call([trackIndex, show](Listener& l) {
+                        l.trackNoteEditorDisplayChangeRequested(trackIndex, show, false);
+                    });
+                    break;
+                }
+                case 7: {
+                    // editable 隐含 visible；取消 editable 保留 visible
+                    const bool editable = safeThis->getTrackNoteEditorDisplay(trackIndex) != NoteEditorDisplayState::Editable;
+                    safeThis->listeners_.call([trackIndex, editable](Listener& l) {
+                        l.trackNoteEditorDisplayChangeRequested(trackIndex, true, editable);
+                    });
+                    break;
+                }
                 default: break;
             }
         });
@@ -729,6 +851,7 @@ void TrackPanelComponent::setTrackColour(int trackId, juce::Colour colour)
     if (trackId >= 0 && trackId < MAX_TRACKS)
     {
         trackColors_[trackId] = colour;
+        tracks_[trackId].noteEditorButton.setAccentColour(colour);
         repaint();
     }
 }
@@ -805,6 +928,35 @@ bool TrackPanelComponent::isTrackSolo(int trackId) const
         return tracks_[trackId].soloButton.getToggleState();
     }
     return false;
+}
+
+void TrackPanelComponent::setTrackNoteEditorDisplay(int trackId, bool showInEditor, bool editableInEditor)
+{
+    if (trackId < 0 || trackId >= MAX_TRACKS)
+        return;
+    const auto state = editableInEditor ? NoteEditorDisplayState::Editable
+        : (showInEditor ? NoteEditorDisplayState::Visible : NoteEditorDisplayState::Hidden);
+    tracks_[trackId].noteEditorButton.setDisplayState(state);
+}
+
+NoteEditorDisplayState TrackPanelComponent::getTrackNoteEditorDisplay(int trackId) const
+{
+    if (trackId < 0 || trackId >= MAX_TRACKS)
+        return NoteEditorDisplayState::Hidden;
+    return tracks_[trackId].noteEditorButton.getDisplayState();
+}
+
+void TrackPanelComponent::refreshLocalizedText()
+{
+    for (auto& track : tracks_)
+        track.noteEditorButton.refreshAccessibleText();
+}
+
+void TrackPanelComponent::onNoteEditorDisplayClicked(int trackId)
+{
+    // 点击：隐藏 → 显示；显示/可编辑 → 隐藏。按钮状态由宿主回写（setTrackNoteEditorDisplay）。
+    const bool show = getTrackNoteEditorDisplay(trackId) == NoteEditorDisplayState::Hidden;
+    listeners_.call([trackId, show](Listener& l) { l.trackNoteEditorDisplayChangeRequested(trackId, show, false); });
 }
 
 void TrackPanelComponent::setTrackVolume(int trackId, float volume)

@@ -210,6 +210,28 @@ static constexpr int DEFAULT_VISIBLE_TRACKS = kDefaultVisibleTracks; // 默认�
         IconType iconType_;
     };
 
+    // 音符编辑器显示状态（眼睛图标）：隐藏 / 作为 ghost 显示 / 可编辑（phase 2 预留）
+    enum class NoteEditorDisplayState { Hidden, Visible, Editable };
+
+    class NoteEditorDisplayButton : public juce::Button
+    {
+    public:
+        NoteEditorDisplayButton();
+
+        void setDisplayState(NoteEditorDisplayState state);
+        NoteEditorDisplayState getDisplayState() const noexcept { return state_; }
+        void setAccentColour(juce::Colour colour);
+        /** 语言切换后刷新无障碍标题（tooltip 每次按需取本地化文本）。 */
+        void refreshAccessibleText();
+
+        juce::String getTooltip() override;
+        void paintButton(juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
+
+    private:
+        NoteEditorDisplayState state_ = NoteEditorDisplayState::Hidden;
+        juce::Colour accent_{0xFF4A90D9};
+    };
+
     // 音量旋钮的自定义 LookAndFeel
     class VolumeKnobLookAndFeel : public juce::LookAndFeel_V4
     {
@@ -501,6 +523,11 @@ public:
         virtual void trackMuteToggled(int trackId, bool muted) = 0;
         virtual void trackSoloToggled(int trackId, bool solo) = 0;
         virtual void trackVolumeChanged(int trackId, float volume) = 0;
+        // 音符编辑器显示标志请求（眼睛按钮/轨道菜单）。editable 隐含 visible。
+        virtual void trackNoteEditorDisplayChangeRequested(int trackId, bool showInEditor, bool editableInEditor)
+        {
+            juce::ignoreUnused(trackId, showInEditor, editableInEditor);
+        }
         // Y轴缩放回调 - 通知外部轨道高度变化
         virtual void trackHeightChanged(int newHeight) { juce::ignoreUnused(newHeight); }
         // 垂直滚动回调 - 通知外部滚动偏移变化（用于同步ArrangementView）
@@ -544,6 +571,11 @@ public:
     void setTrackVolume(int trackId, float volume);
     float getTrackVolume(int trackId) const;
 
+    // 音符编辑器显示状态（只更新按钮，不通知监听者）
+    void setTrackNoteEditorDisplay(int trackId, bool showInEditor, bool editableInEditor);
+    NoteEditorDisplayState getTrackNoteEditorDisplay(int trackId) const;
+    void refreshLocalizedText();
+
     void setTrackLevel(int trackId, float levelDB);
 
     // 可见轨道数量控制
@@ -586,6 +618,7 @@ private:
         // 只保留3个核心控件：Solo、Mute按钮和音量旋钮（带电平表）
         MuteSoloIconButton muteButton { "M", MuteSoloIconButton::IconType::Mute };
         MuteSoloIconButton soloButton { "S", MuteSoloIconButton::IconType::Solo };
+        NoteEditorDisplayButton noteEditorButton;
         VolumeKnob volumeSlider;
         CircularLevelMeter levelMeter;  // 环形LED电平表（包裹旋钮）
         bool isActive{false};
@@ -607,6 +640,7 @@ private:
     void onTrackSelected(int trackId);
     void onMuteToggled(int trackId);
     void onSoloToggled(int trackId);
+    void onNoteEditorDisplayClicked(int trackId);
     void onVolumeChanged(int trackId);
 
     void updateTrackAppearance(int trackId);

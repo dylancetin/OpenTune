@@ -218,6 +218,13 @@ constexpr const char* kCustomColor = "Custom Color...";
 constexpr const char* kRandomColor = "Random Color";
 constexpr const char* kTrackColor = "Track Color";
 constexpr const char* kDeleteTrack = "Delete Track";
+constexpr const char* kShowInNoteEditor = "Show in Note Editor";
+constexpr const char* kEditableInNoteEditor = "Editable in Note Editor";
+constexpr const char* kNoteEditorDisplayTooltip = "Show this track's notes in the note editor";
+constexpr const char* kNoteEditorDisplayHidden = "Hidden in note editor";
+constexpr const char* kNoteEditorDisplayVisible = "Shown in note editor";
+constexpr const char* kNoteEditorDisplayEditable = "Editable in note editor";
+constexpr const char* kShowReferencePitchCurves = "Show Pitch Curves of Other Tracks";
 constexpr const char* kTheme = "Theme";
 constexpr const char* kThemeBlueBreeze = "Blue Breeze";
 constexpr const char* kThemeDarkBlueGrey = "Dark Blue-Grey";
@@ -570,6 +577,13 @@ inline juce::String get(Language lang, const char* key)
         { Keys::kRandomColor, "Random Color", "随机颜色", "ランダム色", "Случайный цвет", "Color aleatorio" },
         { Keys::kTrackColor, "Track Color", "轨道颜色", "トラック色", "Цвет дорожки", "Color pista" },
         { Keys::kDeleteTrack, "Delete Track", "删除轨道", "トラックを削除", "Удалить дорожку", "Eliminar pista" },
+        { Keys::kShowInNoteEditor, "Show in Note Editor", "在音符编辑器中显示", "ノートエディターに表示", "Показывать в редакторе нот", "Mostrar en el editor de notas" },
+        { Keys::kEditableInNoteEditor, "Editable in Note Editor", "在音符编辑器中可编辑", "ノートエディターで編集可能", "Редактируемая в редакторе нот", "Editable en el editor de notas" },
+        { Keys::kNoteEditorDisplayTooltip, "Show this track's notes in the note editor", "在音符编辑器中显示本轨道的音符", "このトラックのノートをノートエディターに表示", "Показывать ноты этой дорожки в редакторе нот", "Mostrar las notas de esta pista en el editor de notas" },
+        { Keys::kNoteEditorDisplayHidden, "Hidden in note editor", "音符编辑器中隐藏", "ノートエディターで非表示", "Скрыта в редакторе нот", "Oculta en el editor de notas" },
+        { Keys::kNoteEditorDisplayVisible, "Shown in note editor", "音符编辑器中显示", "ノートエディターに表示中", "Показана в редакторе нот", "Visible en el editor de notas" },
+        { Keys::kNoteEditorDisplayEditable, "Editable in note editor", "音符编辑器中可编辑", "ノートエディターで編集可能", "Редактируемая в редакторе нот", "Editable en el editor de notas" },
+        { Keys::kShowReferencePitchCurves, "Show Pitch Curves of Other Tracks", "显示其他轨道的音高曲线", "他のトラックのピッチ曲線を表示", "Показывать кривые высоты тона других дорожек", "Mostrar curvas de tono de otras pistas" },
         { Keys::kTheme, "Theme", "主题", "テーマ", "Тема", "Tema" },
         { Keys::kThemeBlueBreeze, "Blue Breeze", "蓝色清风", "ブルーブリーズ", "Голубой бриз", "Brisa azul" },
         { Keys::kThemeDarkBlueGrey, "Dark Blue-Grey", "深蓝灰", "ダークブルーグレー", "Тёмно-синий серый", "Azul-gris oscuro" },

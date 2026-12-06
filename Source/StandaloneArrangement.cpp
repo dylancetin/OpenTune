@@ -545,6 +545,8 @@ void StandaloneArrangement::clear()
         track.volume = 1.0f;
         track.name = defaultTrackName(trackId);
         track.colour = makeDefaultTrackColour();
+        track.showInNoteEditor = false;
+        track.editableInNoteEditor = false;
         track.currentRmsDb.store(-100.0f, std::memory_order_relaxed);
     }
 
@@ -1290,6 +1292,8 @@ bool StandaloneArrangement::removeTrackAndShift(int trackId, int visibleCount)
         dst.volume = src.volume;
         dst.name = std::move(src.name);
         dst.colour = src.colour;
+        dst.showInNoteEditor = src.showInNoteEditor;
+        dst.editableInNoteEditor = src.editableInNoteEditor;
         dst.currentRmsDb.store(src.currentRmsDb.load(std::memory_order_relaxed),
                                std::memory_order_relaxed);
     }
@@ -1305,6 +1309,8 @@ bool StandaloneArrangement::removeTrackAndShift(int trackId, int visibleCount)
     cleared.volume = 1.0f;
     cleared.name = defaultTrackName(lastSlot);
     cleared.colour = makeDefaultTrackColour();
+    cleared.showInNoteEditor = false;
+    cleared.editableInNoteEditor = false;
     cleared.currentRmsDb.store(-100.0f, std::memory_order_relaxed);
 
     // Adjust active track if needed
@@ -1317,6 +1323,75 @@ bool StandaloneArrangement::removeTrackAndShift(int trackId, int visibleCount)
 
     publishPlaybackSnapshotLocked();
     return true;
+}
+
+bool StandaloneArrangement::setTrackShowInNoteEditor(int trackId, bool show)
+{
+    if (!isValidTrackId(trackId))
+        return false;
+
+    const juce::ScopedWriteLock lock(stateLock_);
+    auto& track = tracks_[static_cast<size_t>(trackId)];
+    track.showInNoteEditor = show;
+    if (!show)
+        track.editableInNoteEditor = false;
+    return true;
+}
+
+bool StandaloneArrangement::isTrackShownInNoteEditor(int trackId) const
+{
+    if (!isValidTrackId(trackId))
+        return false;
+
+    const juce::ScopedReadLock lock(stateLock_);
+    return tracks_[static_cast<size_t>(trackId)].showInNoteEditor;
+}
+
+bool StandaloneArrangement::setTrackEditableInNoteEditor(int trackId, bool editable)
+{
+    if (!isValidTrackId(trackId))
+        return false;
+
+    const juce::ScopedWriteLock lock(stateLock_);
+    auto& track = tracks_[static_cast<size_t>(trackId)];
+    track.editableInNoteEditor = editable;
+    if (editable)
+        track.showInNoteEditor = true;
+    return true;
+}
+
+bool StandaloneArrangement::isTrackEditableInNoteEditor(int trackId) const
+{
+    if (!isValidTrackId(trackId))
+        return false;
+
+    const juce::ScopedReadLock lock(stateLock_);
+    return tracks_[static_cast<size_t>(trackId)].editableInNoteEditor;
+}
+
+std::vector<StandaloneArrangement::NoteEditorTrackView> StandaloneArrangement::getNoteEditorTrackViews(
+    bool onlyFlagged, int alwaysIncludeTrackId) const
+{
+    std::vector<NoteEditorTrackView> views;
+    const juce::ScopedReadLock lock(stateLock_);
+    for (int trackId = 0; trackId < kTrackCount; ++trackId) {
+        const auto& track = tracks_[static_cast<size_t>(trackId)];
+        if (onlyFlagged && !track.showInNoteEditor && trackId != alwaysIncludeTrackId)
+            continue;
+        NoteEditorTrackView view;
+        view.trackId = trackId;
+        view.identity = track.identity;
+        view.colour = track.colour;
+        view.showInNoteEditor = track.showInNoteEditor;
+        view.editableInNoteEditor = track.editableInNoteEditor;
+        view.selectedPlacementId = track.selectedPlacementId;
+        view.placements.reserve(track.placements.size());
+        for (const auto& placement : track.placements)
+            if (!placement.isRetired)
+                view.placements.push_back(placement);
+        views.push_back(std::move(view));
+    }
+    return views;
 }
 
 void StandaloneArrangement::setVisibleTrackCount(int count)

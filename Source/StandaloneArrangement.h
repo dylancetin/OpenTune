@@ -75,7 +75,22 @@ public:
         float volume{1.0f};
         juce::String name;
         juce::Colour colour;
+        // 音符编辑器多轨显示：showInNoteEditor = 作为只读 ghost 显示；
+        // editableInNoteEditor = phase 2 预留的"可编辑"，隐含可见。纯 UI 状态，不进播放快照。
+        bool showInNoteEditor{false};
+        bool editableInNoteEditor{false};
         std::atomic<float> currentRmsDb{-100.0f};
+    };
+
+    // 音符编辑器构建 placement 列表所需的一条轨道（bulk 读取，一次读锁）
+    struct NoteEditorTrackView {
+        int trackId{-1};
+        TrackIdentity identity{0};
+        juce::Colour colour;
+        bool showInNoteEditor{false};
+        bool editableInNoteEditor{false};
+        uint64_t selectedPlacementId{0};
+        std::vector<Placement> placements;   // 仅非 retired
     };
 
     struct PlacementSelectionKey {
@@ -194,6 +209,17 @@ public:
 
     bool setTrackColour(int trackId, juce::Colour colour);
     juce::Colour getTrackColour(int trackId) const;
+
+    // 音符编辑器多轨显示标志。editable 隐含 visible：setTrackEditableInNoteEditor(true)
+    // 同时置 show；setTrackShowInNoteEditor(false) 同时清 editable。返回值 = 轨道有效。
+    bool setTrackShowInNoteEditor(int trackId, bool show);
+    bool isTrackShownInNoteEditor(int trackId) const;
+    bool setTrackEditableInNoteEditor(int trackId, bool editable);
+    bool isTrackEditableInNoteEditor(int trackId) const;
+    /** 一次读锁取全部轨道的编辑器视图（id、颜色、标志、非 retired placement）。
+     *  onlyFlagged=true 时只返回 showInNoteEditor 的轨道（含 alwaysIncludeTrackId，若有效）。 */
+    std::vector<NoteEditorTrackView> getNoteEditorTrackViews(bool onlyFlagged = false,
+                                                             int alwaysIncludeTrackId = -1) const;
 
     // 当前会话里用户可见的轨道头数量。播放不消费该值，只用于工程恢复。
     void setVisibleTrackCount(int count);
