@@ -103,3 +103,18 @@ Source/Plugin/AraTrackListPanel.{h,cpp} 以及 Source/Plugin/PluginEditor.cpp �
 改编自 PitchNet（https://github.com/SessionLoops/PitchNet，提交 7fe05a4f：
 Source/UI/TrackListPanel.{h,cpp} 与 Source/Plugin/PluginEditor.cpp），版权所有 (C) PitchNet 贡献者，
 基于 GNU Affero General Public License v3.0 授权，与 OpenTune 相同。
+--- Sonaria（和声工具） ---
+
+OpenTune 和声工具的部分代码移植自 Sonaria
+（https://github.com/narusenia/sonaria，提交 8ab3aa49），Copyright (c) 2026 Narusenia and
+contributors，基于 GNU Affero General Public License 第 3 版授权（与 OpenTune 相同，见 LICENSE）。
+Sonaria 本身是 Session Loops and contributors 的 PitchNet（https://github.com/SessionLoops/PitchNet）
+的修改衍生作品。
+
+移植并改写的部分：
+ - Source/Utils/HarmonyTools/ScaleDegreeShift.*：ScaleUtils::shiftByDegree
+   （Source/Utils/ScaleUtils.h）的音阶级数步进算法。
+ - Source/Utils/HarmonyTools/ReferenceNoteMatch.h 与 TimingAlign.*：timingalign
+   （Source/Audio/TimingAlign.h）的 bestReference 与 aligned。TimeGrid 规划器为 OpenTune 自有实现。
+ - Tests/HarmonyScaleDegreeShiftTests.cpp 与 Tests/HarmonyToolsTests.cpp：来自
+   tests/KeyDetectionTests.cpp 与 tests/TimingAlignTests.cpp 的用例。

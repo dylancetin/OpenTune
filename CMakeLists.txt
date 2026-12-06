@@ -992,6 +992,13 @@ set(OPENTUNE_COMMON_SOURCES
         Source/Utils/TimeGridEdit.h
         Source/Utils/TimeGridEditAction.cpp
         Source/Utils/TimeGridEditAction.h
+        Source/Utils/HarmonyTools/ScaleDegreeShift.cpp
+        Source/Utils/HarmonyTools/ScaleDegreeShift.h
+        Source/Utils/HarmonyTools/ReferenceNoteMatch.h
+        Source/Utils/HarmonyTools/TimingAlign.cpp
+        Source/Utils/HarmonyTools/TimingAlign.h
+        Source/Utils/HarmonyTools/HarmonyPlans.cpp
+        Source/Utils/HarmonyTools/HarmonyPlans.h
         Source/Utils/SilentGapDetector.cpp
         Source/Utils/SilentGapDetector.h
         Source/Utils/TimeCoordinate.cpp
@@ -2051,6 +2058,40 @@ if(OPENTUNE_BUILD_TESTS)
         target_compile_options(OpenTuneEqFilterEditOpsTests PRIVATE /utf-8 /EHsc)
     endif()
     add_test(NAME EqFilterEditOpsTests COMMAND OpenTuneEqFilterEditOpsTests)
+
+    # Harmony tools: scale-degree shift (pure standard library)
+    add_executable(OpenTuneHarmonyScaleDegreeShiftTests
+        Tests/HarmonyScaleDegreeShiftTests.cpp
+        Source/Utils/HarmonyTools/ScaleDegreeShift.cpp
+    )
+    target_include_directories(OpenTuneHarmonyScaleDegreeShiftTests
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+    if(MSVC)
+        target_compile_options(OpenTuneHarmonyScaleDegreeShiftTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME HarmonyScaleDegreeShiftTests COMMAND OpenTuneHarmonyScaleDegreeShiftTests)
+
+    # Harmony tools: reference matching, copy pitch, TimeGrid align/quantize planners (JUCE Core only)
+    add_executable(OpenTuneHarmonyToolsTests
+        Tests/HarmonyToolsTests.cpp
+        Source/Utils/HarmonyTools/ScaleDegreeShift.cpp
+        Source/Utils/HarmonyTools/TimingAlign.cpp
+        Source/Utils/HarmonyTools/HarmonyPlans.cpp
+        Source/Utils/TimeGrid.cpp
+        Source/Utils/TimeCoordinate.cpp
+        Source/Utils/AppLogger.cpp
+    )
+    target_include_directories(OpenTuneHarmonyToolsTests
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+    target_compile_definitions(OpenTuneHarmonyToolsTests PRIVATE
+        JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_USE_CURL=0)
+    target_link_libraries(OpenTuneHarmonyToolsTests PRIVATE
+        juce::juce_core
+    )
+    if(MSVC)
+        target_compile_options(OpenTuneHarmonyToolsTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME HarmonyToolsTests COMMAND OpenTuneHarmonyToolsTests)
 
     # VolumeEnvelope region-gain planner + undo action tests — pure planner, no plugin runtime
     add_executable(OpenTuneVolumeEnvelopeRegionEditTests
