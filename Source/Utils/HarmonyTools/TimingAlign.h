@@ -34,8 +34,8 @@
 //    default 150 ms) is moved by the boundary's requested delta. The boundary then lands close
 //    to, but not exactly on, its target (reusedNearbyHandle = true): the audio onset that handle
 //    marks moves by the full delta instead.
-//  - Unselected notes stay where they are: before planning, the onset (start) of every unselected
-//    note and the anchor point (see anchorSourceSeconds) are protected. If a moved handle would
+//  - Unselected notes stay where they are: once the boundary handles are placed, the onset (start)
+//    of every unselected note and the anchor point (see anchorSourceSeconds) are protected. If a moved handle would
 //    change their output time, a fixed "pin" handle (at its current output, so nothing audible
 //    changes) is inserted at that point; if no pin fits (another handle within 150 ms), the
 //    handles that would move it are not moved (status Protected). Unselected note ENDS are
@@ -45,7 +45,9 @@
 //    or unchanged) are protected softly too, so moving a start does not stretch the clip beyond
 //    the note's own end.
 //  - Pins and inserted handles that end up unneeded (nothing next to them moves) are removed.
-//    Inserting a handle at its current output never changes the mapping.
+//    Inserting a handle at its current output never changes the mapping. Kept handles are
+//    HandleKind::UserAdded, so the time tool shows them like double-click anchors. The grid does
+//    not need to be seeded first (an identity grid works); seeded onset handles are reused.
 //
 // Limitations of the TimeGrid model (documented, not worked around):
 //  - A note's start and end can be moved independently only when they are >= 150 ms apart in

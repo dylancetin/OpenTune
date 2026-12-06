@@ -110,6 +110,12 @@ bool insideClip(double source, double total)
     return source > 0.0 && source < total;
 }
 
+/** Bit-exact equality (a handle output either changed or it did not). */
+bool sameValue(double a, double b)
+{
+    return !(a < b) && !(b < a);
+}
+
 } // namespace
 
 TimelineSpan aligned(TimelineSpan own, TimelineSpan reference, double strength) noexcept
@@ -372,7 +378,7 @@ TimeGridBoundaryPlan planTimeGridBoundaryTargets(const std::vector<Note>& notes,
             continue;
         const auto it = findById(work, outcome.handleId);
         const auto index = static_cast<std::size_t>(it - work.begin());
-        if (!it->mover || outputs[index] == it->outputBefore)
+        if (!it->mover || sameValue(outputs[index], it->outputBefore))
             outcome.status = TimingBoundaryStatus::Unchanged;
         else if (std::abs(outputs[index] - it->target) > kNoChangeEpsilonSeconds)
             outcome.status = TimingBoundaryStatus::Clamped;
@@ -381,7 +387,7 @@ TimeGridBoundaryPlan planTimeGridBoundaryTargets(const std::vector<Note>& notes,
     // 4. Drop inserted handles that nothing next to them moves (the mapping stays the same).
     for (std::size_t i = 0; i < work.size(); ++i)
         work[i].handle.output_seconds = outputs[i];
-    const auto moved = [](const WorkHandle& w) { return w.handle.output_seconds != w.outputBefore; };
+    const auto moved = [](const WorkHandle& w) { return !sameValue(w.handle.output_seconds, w.outputBefore); };
     for (std::size_t i = 1; i + 1 < work.size();) {
         if (!work[i].original && !moved(work[i]) && !moved(work[i - 1]) && !moved(work[i + 1])) {
             work.erase(work.begin() + static_cast<std::ptrdiff_t>(i));
@@ -523,7 +529,7 @@ std::optional<double> quantizeTimelineSeconds(double timelineSeconds, const Timi
             if (!std::isfinite(start))
                 continue;
             const double distance = std::abs(start - timelineSeconds);
-            if (distance < bestDistance || (distance == bestDistance && snapped && start < *snapped)) {
+            if (distance < bestDistance || (sameValue(distance, bestDistance) && snapped && start < *snapped)) {
                 bestDistance = distance;
                 snapped = start;
             }

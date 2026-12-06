@@ -133,6 +133,12 @@ void testOutOfScaleAndRounding()
     // F#4 in C major moves from F: - 2 steps from F is D, so F# lands on D# (63), flagged.
     const auto down = shiftMidiByScaleSteps(66.0, {-2, 0}, kCMajor);
     expect(down.valid && down.semitones == -3 && down.outOfScale, "out of scale downwards");
+    // The walk starts from the tone BELOW (D#4 counts as D, A#4 as A): D -> E is 2 semitones,
+    // while starting from E (above) would give E -> F, 1 semitone.
+    const auto dSharp = shiftMidiByScaleSteps(63.0, {1, 0}, kCMajor);
+    expect(dSharp.semitones == 2 && dSharp.outOfScale, "out of scale: D# + 1 step moves like D -> E");
+    expect(shiftMidiByScaleSteps(70.0, {1, 0}, kCMajor).semitones == 2, "out of scale: A# + 1 step moves like A -> B");
+    expect(shiftMidiByScaleSteps(70.0, {-1, 0}, kCMajor).semitones == -2, "out of scale: A# - 1 step moves like A -> G");
     // C#4 + octave stays C# and is flagged.
     const auto octave = shiftMidiByScaleSteps(61.0, {0, 1}, kCMajor);
     expect(octave.semitones == 12 && octave.outOfScale, "out of scale octave");
