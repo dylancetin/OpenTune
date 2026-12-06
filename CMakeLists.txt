@@ -1485,10 +1485,11 @@ elseif(OPENTUNE_LINUX)
     foreach(_opentune_target IN LISTS OPENTUNE_SHARED_CODE_TARGETS)
         target_compile_options(${_opentune_target} PRIVATE -Wall -Wno-unused-parameter)
     endforeach()
-    # libonnxruntime.so is copied next to the executable (and into the VST3 bundle's
-    # architecture dir), so look it up relative to the binary only.
+    # libonnxruntime.so.1 is copied next to the executable (and into the VST3 bundle's
+    # architecture dir), so look it up relative to the binary only. BUILD_WITH_INSTALL_RPATH
+    # keeps CMake from also embedding ONNXRUNTIME_LIB_DIR (an absolute build-machine path).
     set_target_properties(OpenTuneStandalone_Standalone OpenTune_VST3 PROPERTIES
-        BUILD_RPATH "$ORIGIN"
+        BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "$ORIGIN"
     )
 endif()

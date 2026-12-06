@@ -7,6 +7,14 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__linux__)
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <thread>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace OpenTuneTest {
@@ -139,6 +147,58 @@ int run(int argc, char** argv, const char* testName, ChildMain childMain)
     CloseHandle(processInfo.hThread);
     CloseHandle(processInfo.hProcess);
     return static_cast<int>(exitCode);
+}
+
+#elif defined(__linux__)
+
+// Linux mirrors the Windows watchdog: each scenario runs in a fresh process
+// (/proc/self/exe with --opentune-lifecycle-child), because scenarios close
+// process-wide runtimes (e.g. ProcessRenderRuntime::shutdownAndJoin) that a
+// later scenario in the same process would otherwise inherit.
+template <typename ChildMain>
+int run(int argc, char** argv, const char* testName, ChildMain childMain)
+{
+    for (int index = 1; index < argc; ++index)
+        if (std::string(argv[index]) == "--opentune-lifecycle-child")
+            return childMain(argc, argv);
+
+    std::vector<std::string> arguments(argv, argv + argc);
+    arguments.emplace_back("--opentune-lifecycle-child");
+    std::vector<char*> childArgv;
+    for (auto& argument : arguments)
+        childArgv.push_back(argument.data());
+    childArgv.push_back(nullptr);
+
+    const pid_t child = fork();
+    if (child < 0) {
+        trace(testName, "watchdog_failure");
+        return 1;
+    }
+    if (child == 0) {
+        execv("/proc/self/exe", childArgv.data());
+        _exit(127);
+    }
+
+    const auto deadline = std::chrono::steady_clock::now()
+                        + std::chrono::milliseconds(lifecycleWatchdogApprovalTimeoutMs);
+    int status = 0;
+    for (;;) {
+        const pid_t waited = waitpid(child, &status, WNOHANG);
+        if (waited == child)
+            break;
+        if (waited < 0 && errno != EINTR) {
+            trace(testName, "watchdog_failure");
+            return 1;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            trace(testName, "watchdog_failure");
+            kill(child, SIGKILL);
+            waitpid(child, &status, 0);
+            return 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
 #else
