@@ -1946,26 +1946,11 @@ void OpenTuneAudioProcessorEditor::showPreferencesDialog()
         true);
     pages.insert(pages.begin(), { LOC(kAudio), std::move(audioPage.component), audioPage.height });
 
-    auto* dialogContent = new TabbedPreferencesDialog(std::move(pages));
-
-    // 根据当前屏幕可用区域计算对话框尺寸，适配不同显示器和分辨率
-    const auto usable = getParentMonitorArea();
-    const int maxW = juce::jmin(640, usable.getWidth() - 48);
-    const int maxH = juce::jmin(560, usable.getHeight() - 48);
-    dialogContent->setSize(juce::jmax(480, maxW), juce::jmax(480, maxH));
-
-    juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned(dialogContent);
-    options.dialogTitle = LOC(kPreferences);
-    options.componentToCentreAround = &contentRoot_;
-    options.dialogBackgroundColour = UIColors::backgroundDark;
-    options.escapeKeyTriggersCloseButton = true;
-    options.useNativeTitleBar = false;
-    options.resizable = true;
-    options.useBottomRightCornerResizer = true;
     // 确保对话框打开前 PianoRoll 持有焦点，JUCE 模态管理器会在关闭时自动恢复
     pianoRoll_.grabKeyboardFocus();
-    preferencesDialog_.reset(options.create());
+    // Resizable window sized to fit the screen around the content root (UI zoom, host scale and
+    // the macOS menu bar / Dock included); see TabbedPreferencesDialog::createWindow.
+    preferencesDialog_ = TabbedPreferencesDialog::createWindow(std::move(pages), LOC(kPreferences), &contentRoot_);
 
     const auto safeEditor = juce::Component::SafePointer<OpenTuneAudioProcessorEditor>(this);
     const auto safeDialog = juce::Component::SafePointer<juce::DialogWindow>(preferencesDialog_.get());

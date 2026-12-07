@@ -3312,25 +3312,9 @@ void OpenTuneAudioProcessorEditor::showPreferencesDialog()
                  std::make_move_iterator(standalonePages.begin()),
                  std::make_move_iterator(standalonePages.end()));
 
-    auto* dialogContent = new TabbedPreferencesDialog(std::move(pages));
-
-    // 根据当前屏幕可用区域计算对话框尺寸，适配不同显示器和分辨率
-    const auto usable = getParentMonitorArea();
-    const int maxW = juce::jmin(640, usable.getWidth() - 48);
-    const int maxH = juce::jmin(560, usable.getHeight() - 48);
-    dialogContent->setSize(juce::jmax(480, maxW), juce::jmax(480, maxH));
-
-    juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned(dialogContent);
-    options.dialogTitle = LOC(kPreferences);
-    options.dialogBackgroundColour = UIColors::backgroundDark;
-    options.escapeKeyTriggersCloseButton = true;
-    options.useNativeTitleBar = false;
-    options.resizable = true;
-    options.useBottomRightCornerResizer = true;
-    // 独立弹窗以 transformed content root 为锚点（与 VST3 版一致，§7.4）。
-    options.componentToCentreAround = &contentRoot_;
-    preferencesDialog_.reset(options.create());
+    // Resizable window sized to fit the screen around the content root (UI zoom and the macOS
+    // menu bar / Dock included); see TabbedPreferencesDialog::createWindow (§7.4 anchor).
+    preferencesDialog_ = TabbedPreferencesDialog::createWindow(std::move(pages), LOC(kPreferences), &contentRoot_);
 
     const auto safeEditor = juce::Component::SafePointer<OpenTuneAudioProcessorEditor>(this);
     const auto safeDialog = juce::Component::SafePointer<juce::DialogWindow>(preferencesDialog_.get());

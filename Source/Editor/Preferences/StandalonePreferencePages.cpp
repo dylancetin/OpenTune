@@ -99,6 +99,10 @@ public:
         deviceManager_.removeChangeListener(this);
     }
 
+    // Called when getPreferredHeight() changes (device type list, channel count), so the page
+    // can grow / shrink and its scroll area follow instead of clipping the bottom rows.
+    std::function<void()> onPreferredHeightChanged;
+
     int getPreferredHeight() const
     {
         const int selectorRows = typeSelector_.isVisible() ? 4 : 3;
@@ -174,6 +178,7 @@ private:
         if (refreshing_)
             return;
         const juce::ScopedValueSetter<bool> guard(refreshing_, true);
+        const int heightBefore = getPreferredHeight();
 
         const auto snapshot = AudioDeviceSettings::scanAndRead(deviceManager_, browsedType_);
         if (!snapshot.available.deviceTypes.contains(browsedType_)) {
@@ -186,6 +191,8 @@ private:
         refreshBufferSizeSelector(snapshot);
         refreshChannelToggles(snapshot);
         resized();
+        if (getPreferredHeight() != heightBefore && onPreferredHeightChanged)
+            onPreferredHeightChanged();
     }
 
     void refreshTypeSelector(const AudioDeviceSettings::Snapshot& snapshot)
@@ -476,11 +483,24 @@ public:
     {
         if (audioContent_ != nullptr) {
             addAndMakeVisible(audioContent_.get());
+            audioContent_->onPreferredHeightChanged = [this] {
+                if (auto* scrollable = findParentComponentOfClass<ScrollablePage>())
+                    scrollable->setContentHeight(getPreferredHeight());
+                resized();
+            };
         }
 
         if (renderingPriorityComponent_ != nullptr) {
             addAndMakeVisible(renderingPriorityComponent_.get());
         }
+    }
+
+    // Matches resized(): reduced(20) padding, priority block + 8 px gap, audio device rows.
+    int getPreferredHeight() const
+    {
+        return renderingPriorityHeight_ + 8
+             + (audioContent_ != nullptr ? audioContent_->getPreferredHeight() : 0)
+             + 40;
     }
 
     void paint(juce::Graphics& g) override
@@ -583,12 +603,11 @@ std::vector<TabbedPreferencesDialog::PageSpec> StandalonePreferencePages::create
         auto audioContent = std::make_unique<AudioDeviceSettingsContent>(*audioDeviceManager);
         // renderingPriorityPage.height + 自绘音频设置内容高度
         // + AudioSettingsPage::resized 的上下 reduced(20) 内边距（否则底部错误行被裁掉）
-        const int totalHeight = renderingPriorityPage.height + 8 + audioContent->getPreferredHeight() + 40;
-        pages.push_back({ LOC(kAudio),
-                          std::make_unique<AudioSettingsPage>(std::move(audioContent),
-                                                              std::move(renderingPriorityPage.component),
-                                                              renderingPriorityPage.height),
-                          totalHeight });
+        auto page = std::make_unique<AudioSettingsPage>(std::move(audioContent),
+                                                        std::move(renderingPriorityPage.component),
+                                                        renderingPriorityPage.height);
+        const int totalHeight = page->getPreferredHeight();
+        pages.push_back({ LOC(kAudio), std::move(page), totalHeight });
     }
     return pages;
 }
