@@ -90,7 +90,7 @@ public:
         ProjectSnapshot snapshot;
         juce::File targetFile;
         juce::File mediaDirectory;
-        Language language = Language::Chinese;
+        Language language = Language::English;
         enum class Mode { Save, Copy } mode = Mode::Save;
         uint64_t dirtyGeneration = 0;
     };
@@ -133,7 +133,7 @@ public:
         std::vector<PreparedProjectSource> sources;
         /** 读取阶段没装进来的媒体（提交时 prepareImport 拒绝的源会追加进来）。 */
         std::vector<SkippedMedia> skippedMedia;
-        Language language = Language::Chinese;
+        Language language = Language::English;
     };
 
     /** 打开提交后报告的媒体事实：owner 一次给出，调用方只搬运字段。 */

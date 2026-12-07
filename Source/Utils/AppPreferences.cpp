@@ -13,6 +13,10 @@ namespace OpenTune {
 namespace {
 
 constexpr const char* kSharedLanguageKey = "shared.language";
+// Builds before English became the default wrote "chinese" on every save, even when the
+// user never chose it. Files without this marker are from those builds.
+constexpr const char* kSharedLanguageDefaultsVersionKey = "shared.languageDefaultsVersion";
+constexpr int kSharedLanguageDefaultsVersion = 1;
 constexpr const char* kSharedThemeKey = "shared.theme.activeTheme";
 constexpr const char* kSharedAudioEditingSchemeKey = "shared.audioEditing.scheme";
 constexpr const char* kSharedPianoRollNoteNameModeKey = "shared.pianoRoll.noteNameMode";
@@ -121,7 +125,7 @@ const char* toLanguageToken(Language language)
         case Language::Count: break;
     }
 
-    return "chinese";
+    return "english";
 }
 
 Language languageFromToken(const juce::String& token)
@@ -131,7 +135,7 @@ Language languageFromToken(const juce::String& token)
     if (token == "japanese") return Language::Japanese;
     if (token == "russian") return Language::Russian;
     if (token == "spanish") return Language::Spanish;
-    return Language::Chinese;
+    return Language::English;
 }
 
 const char* toThemeToken(ThemeId theme)
@@ -405,6 +409,13 @@ AppPreferencesState loadStateFromProperties(const juce::PropertiesFile& properti
         state.shared.language = languageFromSystemLocale();
 #endif
     state.shared.language = languageFromToken(properties.getValue(kSharedLanguageKey, toLanguageToken(state.shared.language)));
+#if !JUCE_IOS
+    // One-time migration: a "chinese" value written by an older build was the old default,
+    // not a choice, so it becomes English. Choices saved by this build carry the marker.
+    if (state.shared.language == Language::Chinese
+        && properties.getIntValue(kSharedLanguageDefaultsVersionKey, 0) < kSharedLanguageDefaultsVersion)
+        state.shared.language = Language::English;
+#endif
     state.shared.theme = themeFromToken(properties.getValue(kSharedThemeKey, toThemeToken(state.shared.theme)));
     state.shared.audioEditingScheme = audioEditingSchemeFromToken(
         properties.getValue(kSharedAudioEditingSchemeKey, toAudioEditingSchemeToken(state.shared.audioEditingScheme)));
@@ -505,6 +516,7 @@ AppPreferencesState loadStateFromProperties(const juce::PropertiesFile& properti
 void writeStateToProperties(juce::PropertiesFile& properties, const AppPreferencesState& state)
 {
     properties.setValue(kSharedLanguageKey, toLanguageToken(state.shared.language));
+    properties.setValue(kSharedLanguageDefaultsVersionKey, kSharedLanguageDefaultsVersion);
     properties.setValue(kSharedThemeKey, toThemeToken(state.shared.theme));
     properties.setValue(kSharedAudioEditingSchemeKey, toAudioEditingSchemeToken(state.shared.audioEditingScheme));
     properties.setValue(kSharedPianoRollNoteNameModeKey,

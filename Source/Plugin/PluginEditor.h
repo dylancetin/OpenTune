@@ -248,7 +248,7 @@ private:
     std::shared_ptr<LocalizationManager::LanguageState> languageState_;
     LocalizationManager::ScopedLanguageBinding languageBinding_;
     ThemeId appliedThemeId_ = ThemeId::Aurora;
-    Language appliedLanguage_ = Language::Chinese;
+    Language appliedLanguage_ = Language::English;
 
     OpenTuneLookAndFeel openTuneLookAndFeel_;
     AuroraLookAndFeel auroraLookAndFeel_;

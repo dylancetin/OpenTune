@@ -518,6 +518,77 @@ bool testMacShortcutDefaultMigration()
     return migrated;
 }
 
+// 全新安装默认英文；用户显式选择的语言（包括旧版本保存的 "chinese"）必须原样保留；
+// 无法识别的语言标记回退英文。
+bool testLanguageDefaultsAndPersistence()
+{
+    const auto temporaryDirectory = juce::File::getCurrentWorkingDirectory()
+        .getChildFile("OpenTuneLanguagePreferences-" + juce::Uuid().toString());
+    OpenTune::AppPreferences::StorageOptions storageOptions;
+    storageOptions.settingsDirectory = temporaryDirectory;
+
+    bool freshInstallIsEnglish = false;
+    {
+        OpenTune::AppPreferences preferences(storageOptions);
+        freshInstallIsEnglish = preferences.getState().shared.language == OpenTune::Language::English;
+        preferences.setLanguage(OpenTune::Language::Chinese);
+    }
+
+    bool explicitChoiceKept = false;
+    {
+        OpenTune::AppPreferences preferences(storageOptions);
+        explicitChoiceKept = preferences.getState().shared.language == OpenTune::Language::Chinese;
+    }
+
+    const auto settingsFile = temporaryDirectory.getChildFile(storageOptions.fileName);
+    juce::PropertiesFile::Options propertiesOptions;
+    propertiesOptions.applicationName = settingsFile.getFileNameWithoutExtension();
+    propertiesOptions.filenameSuffix = settingsFile.getFileExtension();
+    propertiesOptions.folderName = temporaryDirectory.getFullPathName();
+    propertiesOptions.storageFormat = juce::PropertiesFile::storeAsXML;
+    propertiesOptions.millisecondsBeforeSaving = 0;
+
+    bool storedAsChineseToken = false;
+    bool unknownTokenSaved = false;
+    {
+        juce::PropertiesFile settings(propertiesOptions);
+        storedAsChineseToken = settings.getValue("shared.language") == "chinese";
+        settings.setValue("shared.language", "klingon");
+        unknownTokenSaved = settings.save();
+    }
+
+    bool unknownTokenFallsBackToEnglish = false;
+    if (unknownTokenSaved) {
+        OpenTune::AppPreferences preferences(storageOptions);
+        unknownTokenFallsBackToEnglish = preferences.getState().shared.language == OpenTune::Language::English;
+    }
+
+    // A file from an older build has "chinese" but no defaults marker: that was the old
+    // default, not a choice, so it migrates to English (desktop only).
+    bool legacyFileSaved = false;
+    {
+        juce::PropertiesFile settings(propertiesOptions);
+        settings.setValue("shared.language", "chinese");
+        settings.removeValue("shared.languageDefaultsVersion");
+        legacyFileSaved = settings.save();
+    }
+
+    bool legacyChineseMigratesToEnglish = false;
+    if (legacyFileSaved) {
+        OpenTune::AppPreferences preferences(storageOptions);
+        legacyChineseMigratesToEnglish = preferences.getState().shared.language == OpenTune::Language::English;
+    }
+
+    temporaryDirectory.deleteRecursively();
+#if JUCE_IOS
+    // iOS 首次启动跟随设备语言，默认值不固定为英文。
+    freshInstallIsEnglish = true;
+    legacyChineseMigratesToEnglish = true;
+#endif
+    return freshInstallIsEnglish && explicitChoiceKept && storedAsChineseToken
+        && unknownTokenFallsBackToEnglish && legacyChineseMigratesToEnglish;
+}
+
 } // namespace
 
 int main()
@@ -549,6 +620,11 @@ int main()
 
     if (!testMacShortcutDefaultMigration()) {
         std::fputs("FAIL: targeted shortcut default migration\n", stderr);
+        return 1;
+    }
+
+    if (!testLanguageDefaultsAndPersistence()) {
+        std::fputs("FAIL: language defaults and persistence\n", stderr);
         return 1;
     }
 

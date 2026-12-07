@@ -59,7 +59,7 @@ class LocalizationManager
 {
 public:
     struct LanguageState {
-        Language language = Language::Chinese;
+        Language language = Language::English;
     };
 
     class ScopedLanguageBinding
@@ -134,7 +134,7 @@ public:
         }
 
         jassertfalse;
-        return Language::Chinese;
+        return Language::English;
     }
 
     void notifyLanguageChanged(Language lang)

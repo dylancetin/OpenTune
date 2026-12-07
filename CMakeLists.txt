@@ -675,6 +675,7 @@ juce_add_binary_data(OpenTuneResources
     SOURCES
         Resources/Fonts/HONORSansCN-Medium.ttf
         Resources/About/about.md
+        Resources/About/about_en.md
         Resources/PianoSamples-mp3/piano_21.mp3
         Resources/PianoSamples-mp3/piano_22.mp3
         Resources/PianoSamples-mp3/piano_23.mp3

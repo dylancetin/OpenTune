@@ -3331,16 +3331,18 @@ void OpenTuneAudioProcessorEditor::showPreferencesDialog()
 
 namespace {
 
-// 帮助菜单按界面语言打开随包发布的对应手册；缺少对应文件时回退到中文版。
+// 帮助菜单按界面语言打开随包发布的对应手册；缺少对应文件时回退到英文版。
+// 中文手册沿用无后缀的历史文件名 UserGuide.html。
 juce::String userGuideFileNameFor(Language language)
 {
     switch (language)
     {
-        case Language::English:  return "UserGuide_en.html";
+        case Language::Chinese:  return "UserGuide.html";
         case Language::Japanese: return "UserGuide_ja.html";
         case Language::Russian:  return "UserGuide_ru.html";
         case Language::Spanish:  return "UserGuide_es.html";
-        default:                 return "UserGuide.html";
+        case Language::English:
+        default:                 return "UserGuide_en.html";
     }
 }
 
@@ -3360,6 +3362,8 @@ void OpenTuneAudioProcessorEditor::helpRequested()
 
     auto helpFile = docsDir.getChildFile(
         userGuideFileNameFor(LocalizationManager::getInstance().resolveLanguage()));
+    if (!helpFile.exists())
+        helpFile = docsDir.getChildFile("UserGuide_en.html");
     if (!helpFile.exists())
         helpFile = docsDir.getChildFile("UserGuide.html");
 

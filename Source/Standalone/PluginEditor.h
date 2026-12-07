@@ -368,7 +368,7 @@ private:
     bool standaloneWindowGeometryRestored_ = false;
 
     ThemeId appliedThemeId_ = ThemeId::Aurora;
-    Language appliedLanguage_ = Language::Chinese;
+    Language appliedLanguage_ = Language::English;
     PitchShiftSettings lastPitchShiftIndicatorSettings_;
     ContentKey pendingContentChangedKey_;
     // 当前卷帘 ghost 引用的 content；这些 key 的内容变化只需重绘（不切换编辑目标）

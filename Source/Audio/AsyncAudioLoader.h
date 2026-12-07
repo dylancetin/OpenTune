@@ -239,7 +239,7 @@ private:
     CompletionCallback completionCallback_;             // 完成回调
     PrepareCallback prepareCallback_;                   // 解码线程上的预处理步骤
     std::shared_ptr<std::atomic<bool>> validityToken_;  // 有效性令牌（用于安全取消）
-    Language language_ = Language::Chinese;
+    Language language_ = Language::English;
 };
 
 } // namespace OpenTune

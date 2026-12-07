@@ -12,7 +12,7 @@
 namespace OpenTune {
 
 /**
- * “关于”弹窗：渲染内嵌的 Resources/About/about.md。
+ * “关于”弹窗：渲染内嵌的 Resources/About/about.md（中文）或 about_en.md（其余语言）。
  *
  * 支持的 Markdown 子集：`# ` 一级标题、`## ` 二级标题、普通文本行、空行分段，
  * 以及行内链接 `[文字](地址)`。链接显示为按钮（不显示地址），点击后用系统浏览器打开。
@@ -24,7 +24,11 @@ class AboutDialogContent : public juce::Component,
 public:
     static void show(juce::Component* parent)
     {
-        const auto markdown = juce::String::fromUTF8(BinaryData::about_md, BinaryData::about_mdSize);
+        // 中文界面显示 about.md，其余语言显示英文版 about_en.md。
+        const bool chinese = LocalizationManager::getInstance().resolveLanguage() == Language::Chinese;
+        const auto markdown = chinese
+            ? juce::String::fromUTF8(BinaryData::about_md, BinaryData::about_mdSize)
+            : juce::String::fromUTF8(BinaryData::about_en_md, BinaryData::about_en_mdSize);
         auto* content = new AboutDialogContent(markdown);
 
         juce::DialogWindow::LaunchOptions options;
